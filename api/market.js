@@ -1,4 +1,4 @@
-const timeout=AbortSignal.timeout(10000);
+const timeout=()=>AbortSignal.timeout(6000);
 module.exports=async function handler(req,res) {
   if(req.method!=="GET") return res.status(405).json({error:"Method not allowed"});
   const base=process.env.SUPABASE_URL?.replace(/\/$/,""),key=(process.env.SUPABASE_SERVICE_ROLE_KEY||process.env.SB_SECRET);
@@ -8,7 +8,7 @@ module.exports=async function handler(req,res) {
   u.searchParams.set("select","source,metric,observed_at,value,unit,payload");
   u.searchParams.set("order","observed_at.desc");
   u.searchParams.set("limit","500");
-  const r=await fetch(u,{headers:{apikey:key,Authorization:"Bearer "+key},signal:timeout});
+  const r=await fetch(u,{headers:{apikey:key,Authorization:"Bearer "+key},signal:timeout()});
   if(!r.ok) return res.status(502).json({error:"Database query failed"});
   const data=await r.json();
   return res.status(200).json({configured:true,count:data.length,data});
