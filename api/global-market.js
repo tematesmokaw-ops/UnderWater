@@ -1,10 +1,10 @@
 // Cached public macro-market reference data. No credentials; read-only.
-const timeout=AbortSignal.timeout(8000);
+const timeout=()=>AbortSignal.timeout(6000);
 module.exports=async function handler(req,res) {
   if(req.method!=="GET") return res.status(405).json({error:"Method not allowed"});
   res.setHeader("Cache-Control","s-maxage=300, stale-while-revalidate=900");
   try {
-    const r=await fetch("https://api.coinpaprika.com/v1/global",{headers:{Accept:"application/json"},signal:timeout});
+    const r=await fetch("https://api.coinpaprika.com/v1/global",{headers:{Accept:"application/json"},signal:timeout()});
     if(!r.ok) return res.status(502).json({source:"CoinPaprika",error:"Upstream HTTP "+r.status});
     const x=await r.json();
     const number=(v)=>Number.isFinite(Number(v))?Number(v):null;
