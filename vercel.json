@@ -12,7 +12,7 @@
   "crons": [
     {
       "path": "/api/cron",
-      "schedule": "15 6 * * 0"
+      "schedule": "15 6 * * *"
     }
   ]
 }
