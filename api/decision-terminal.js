@@ -26,8 +26,9 @@ function decide(asset, observations, timestamp){
   }
   const ageHours=newest?(timestamp-newest)/3600000:null;
   const stale=ageHours===null||ageHours>72;
-  const identityBlocked=asset.identity_gate===true || asset.identity_status==="blocked" || asset.identity_status==="unverified";
-  if(identityBlocked) reasons.push("Token identity is not verified; hard stop.");
+  const identityBlocked=asset.identity_gate===true || asset.identity_status==="blocked";
+  if(identityBlocked) reasons.push("Token identity is explicitly blocked; hard stop.");
+  else if(asset.identity_status!=="verified") reasons.push("Canonical token/contract verification is incomplete; research-only, never execution-eligible.");
   if(stale) reasons.push("No sufficiently recent asset-level evidence (72-hour freshness limit).");
   if(groups.size<4) reasons.push("Insufficient independent evidence categories; minimum four required.");
   if(!groups.has("market")) reasons.push("No current asset-specific market/liquidity evidence.");
