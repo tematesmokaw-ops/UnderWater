@@ -7,9 +7,6 @@
     },
     "api/market.js": {
       "maxDuration": 10
-    },
-    "api/crypto.js": {
-      "maxDuration": 10
     }
   },
   "crons": [
