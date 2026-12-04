@@ -196,7 +196,8 @@ function renderPaper(){
 }
 $('#paperSubmit').onclick=()=>{
  const sym=$('#paperSymbol').value,side=$('#paperSide').value,notional=Number($('#paperNotional').value),q=cryptoQuotes[sym],msg=$('#paperMessage');
- if(!q||!Number.isFinite(q.price)||q.age_seconds>120){msg.textContent='Order blocked: no fresh market quote (maximum age 120 seconds). Refresh Crypto.com quotes.';return;}
+ const quoteAgeMs=q?Date.now()-Date.parse(q.observed_at):Infinity;
+ if(!q||!Number.isFinite(q.price)||q.price<=0||!Number.isFinite(quoteAgeMs)||quoteAgeMs<0||quoteAgeMs>120000){msg.textContent='Order blocked: no valid, fresh market quote (maximum age 120 seconds). Refresh Crypto.com quotes.';return;}
  if(!Number.isFinite(notional)||notional<10){msg.textContent='Enter a notional of at least 10 USDT.';return;}
  const p=paperRead(),pos=p.positions[sym]||{qty:0,cost_basis:0,avg_cost:0},fill=q.price*(side==='BUY'?1+PAPER_SLIP:1-PAPER_SLIP);
  if(side==='BUY'){
