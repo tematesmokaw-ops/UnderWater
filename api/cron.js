@@ -156,8 +156,8 @@ async function cryptoSpot(rows) {
     push("spot_price",price,unit,{last_trade_at:observedAt,age_seconds:Math.round(age)});
     push("spot_bid",Number.isFinite(bid)&&bid>0?bid:null,unit);
     push("spot_ask",Number.isFinite(ask)&&ask>0?ask:null,unit);
-    push("spot_volume_24h_usd",Number(quote.vv),"USD");
-    push("spot_change_24h_pct",Number(quote.c)*100,"percent");
+    push("spot_volume_24h_usd",quote.vv===null||quote.vv===undefined?null:Number(quote.vv),"USD");
+    push("spot_change_24h_pct",quote.c===null||quote.c===undefined?null:Number(quote.c)*100,"percent");
     if(Number.isFinite(bid)&&bid>0&&Number.isFinite(ask)&&ask>0&&ask>=bid)
       push("spot_spread_bps",(ask-bid)/((ask+bid)/2)*10000,"basis_points",{derived_from:"best_bid_and_ask"});
     matched.push(symbol);
