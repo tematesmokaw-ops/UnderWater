@@ -13,11 +13,26 @@ A dependency-free, responsive browser research console for a 3–6 month decisio
 
 ## Data and deployment status
 
-The dashboard is a static front end. It does **not** currently connect to live APIs, a database, a scheduled job, a broker, a wallet or an execution engine. All live-feed counters start at zero; source names and links are research targets, not claims of active integrations. Scenario content is qualitative and illustrative, not a forecast.
+The dashboard now has a limited live-data layer:
+- Crypto.com public WebSocket market data plus a server-side REST quote fallback for paper-ticket pre-trade freshness checks.
+- CoinPaprika global-market snapshot endpoint.
+- Supabase-backed observation API and a daily Vercel Cron collector for FRED, DefiLlama, Akash, United Compute, SEC (requires SEC_USER_AGENT) and Crypto.com spot observations.
+- A weighted evidence-coverage decision terminal with per-factor freshness; coverage is not a return probability.
+
+Important current limits: the database initially contained 0 observations, 0 alerts and 0 provider runs. The collector has been expanded but must complete its first scheduled run before persistent history appears. The decision API supplements stored observations with fresh Crypto.com venue quotes for supported pairs; current test coverage was 15 of 20 assets. A single exchange quote is not consolidated liquidity. No broad asset-level fundamentals, on-chain adoption, fees/revenue, security audits, unlock calendars, derivatives, social/news, biotech catalyst or equity quote pipeline is complete yet. The paper journal remains browser-local and is not a persistent server ledger. There is no broker, wallet or live order integration. Scenario content remains illustrative, not a forecast.
 
 Evidence observations and scenario snapshots are stored in the browser's localStorage. They are not synced across devices or sent to GitHub/Vercel. Export the ledger to CSV to retain a copy. Do not enter credentials, private keys or sensitive account data.
 
 The latest production deployment is hosted on Vercel. The Git repository is updated, but its Git provider connection is not yet linked to the Vercel project; future Git commits therefore need a new deployment until that connection is completed.
+
+## Current data and decision model
+
+See [ATLAS Decision Model Audit](docs/ATLAS_DECISION_MODEL_AUDIT.md) for the factor weights, freshness rules, hard gates, cross-asset risk framework and calibration requirements.
+
+- The paper simulator refreshes public Crypto.com spot quotes before simulated orders and blocks stale quotes (120-second maximum).
+- Supported pairs currently include the initial BTC/ETH/CRO/SOL/XRP/ADA/DOGE/LINK watchlist plus NEAR and ALGO.
+- Daily collector observations are persisted with source, timestamp, quality and methodology; provider-run telemetry is logged when the scheduled job executes.
+- The decision terminal reports evidence coverage only. It must not be interpreted as expected return, win probability or investment attractiveness.
 
 ## Research discipline
 
