@@ -5,7 +5,7 @@
 </style></head>
 <body><header><div class="shell"><span class="brand">ATLAS<b>//</b>INTELLIGENCE</span><span class="status">LIVE PUBLIC DATA · PAPER ONLY</span></div></header>
 <div class="shell"><section class="hero"><div class="eyebrow">BEAR-MARKET OPERATING SYSTEM / 02</div><h1>Discover resilience.<br>Measure cash flow. Track capital.</h1><p class="muted" style="max-width:850px">A research console for the next 3–6 months: emerging technology, measurable enterprise ROI, liquidity and capital rotation. Evidence first, scenario-aware, and explicitly separate from trade execution.</p><div class="notice info">Operating principle: do not infer a market bottom. Prefer verified demand, cash generation, balance-sheet resilience and asymmetric risk/reward. All default readings are blank until sourced data is entered.</div></section>
-<nav class="tabs"><button class="tab active" data-tab="overview">Command view</button><button class="tab" data-tab="technology">Technology radar</button><button class="tab" data-tab="roi">ROI & monetization</button><button class="tab" data-tab="capital">Capital flows</button><button class="tab" data-tab="scenarios">3–6 month scenarios</button><button class="tab" data-tab="evidence">Evidence ledger</button><button class="tab" data-tab="live">Live data</button><button class="tab" data-tab="paper">Paper trading</button></nav>
+<nav class="tabs"><button class="tab active" data-tab="overview">Command view</button><button class="tab" data-tab="technology">Technology radar</button><button class="tab" data-tab="roi">ROI & monetization</button><button class="tab" data-tab="capital">Capital flows</button><button class="tab" data-tab="scenarios">3–6 month scenarios</button><button class="tab" data-tab="evidence">Evidence ledger</button><button class="tab" data-tab="live">Live data</button><button class="tab" data-tab="paper">Paper trading</button><button class="tab" data-tab="crypto">Crypto research</button></nav>
 <main>
 <section id="overview" class="view"><div class="grid">
 <div class="card s3"><div class="k">Research horizon</div><div class="metric">3–6m</div><div class="muted small">Rolling decision window</div></div>
@@ -88,6 +88,26 @@
 <div class="card s6"><h2>AI compute capacity</h2><div id="computeLive" class="stack"><p class="muted">Awaiting connected database.</p></div><p class="small muted">Sources: Akash public provider inventory for active/available capacity; United Compute free GPU offer aggregator for USD/GPU-hour medians. These are supply-side market indicators, not global AI demand.</p></div>
 <div class="card s6"><h2>Hyperscaler capital expenditure</h2><div id="capexLive" class="stack"><p class="muted">Awaiting connected database.</p></div><p class="small muted">Source: SEC companyfacts XBRL. Reported filing values; periods and accounting tags must be compared consistently.</p></div>
 <div class="card s12"><h2>Collector status & budget</h2><div id="collectorStatus" class="stack"><p class="muted">No collection result available yet.</p></div><p class="muted small">Weekly maximum: 2 FRED + 2 DefiLlama + 1 Akash + 1 United Compute + up to 4 SEC calls. Crypto.com public quotes are fetched on demand with a 15-second server cache. No polling loop. Retention target: 90 days.</p></div>
+</div></section>
+<section id="crypto" class="view hide"><div class="grid">
+<div class="card s12"><div class="row"><h2>20-token research universe</h2><span class="tag warn">RESEARCH PRIORITY ≠ BUY SIGNAL</span></div><p class="muted">All 20 assets from the 2026–2027 brief. Fundamentals, flows, unlocks, liquidity and audits remain unverified until source-backed observations are connected. Identity-gated assets cannot pass screening.</p><div class="two"><div class="field"><label>Filter by narrative</label><select id="cryptoCategory"><option value="all">All four categories</option><option value="agents">AI agents & execution</option><option value="compute">AI compute, inference & data</option><option value="social">Base SocialFi & culture</option><option value="rwa">Institutional RWA & privacy</option></select></div><div class="field"><label>Filter by research tier</label><select id="cryptoTier"><option value="all">All priorities</option><option value="1">Tier 1 · Priority research</option><option value="2">Tier 2 · Selective utility</option><option value="3">Tier 3 · Deep audit</option></select></div></div><div style="overflow:auto"><table><thead><tr><th>Asset</th><th>Narrative</th><th>Priority</th><th>Identity / diligence gate</th><th>30d data coverage</th></tr></thead><tbody id="cryptoUniverseRows"></tbody></table></div><p class="small muted">“Not connected” means no verified observation in the current data store; it is not a zero value.</p></div>
+<div class="card s7"><h2>Cross-market catalyst monitor</h2><div class="stack">
+<div class="item"><div class="row"><b>Macro, FOMC & ETF flows</b><span class="tag">Rates / liquidity</span></div><p>Policy guidance, real yields, USD, HY/IG spreads, spot ETF creations/redemptions and basis. ETF flows are not total institutional flows.</p></div>
+<div class="item"><div class="row"><b>Post-quantum security</b><span class="tag">Cryptography</span></div><p>Standards adoption, audited migration plans, custody/vault deployments and protocol upgrade proposals. No generic quantum panic signals.</p></div>
+<div class="item"><div class="row"><b>Prediction markets & event contracts</b><span class="tag">Event liquidity</span></div><p>Open interest, volume, spreads, depth, probability changes and resolution rules across Polymarket/Kalshi where lawfully accessible.</p></div>
+<div class="item"><div class="row"><b>Pre-IPO perpetuals & tokenized equities</b><span class="tag">Synthetic exposure</span></div><p>OI, funding, collateral, oracle design, legal issuer, redemption and settlement. A synthetic token is not equity ownership.</p></div>
+<div class="item"><div class="row"><b>DePIN / off-chain compute</b><span class="tag">GPU supply & demand</span></div><p>Matched GPU price baskets, available capacity, utilization, uptime, completed paid jobs, power and regional bottlenecks.</p></div>
+<div class="item"><div class="row"><b>Agentic commerce & KYA</b><span class="tag">Machine payments</span></div><p>Verified agent identities, wallet policy adoption, x402/payment volume and repeat production transactions; exclude demos and testnets.</p></div>
+<div class="item"><div class="row"><b>RWA, Treasury yield & privacy</b><span class="tag">Institutional rails</span></div><p>Tokenized AUM, issuance/redemptions, issuer fees, holder concentration, shielded usage, proving costs and regulatory access.</p></div>
+</div></div>
+<div class="card s5"><h2>Tier 1–2 daily alert rules</h2><div class="stack">
+<div class="item"><b>1 · Exchange outflow + adoption</b><p>VVV, LINK, NEAR: 3 consecutive daily net exchange-outflow observations plus rising active wallets, with complete source coverage. Label as potential accumulation—not proof of institutional buying.</p></div>
+<div class="item"><b>2 · Fee / price divergence</b><p>Tier 1–2: 7d protocol fees rise &gt;15% versus prior 7d while token price is flat or negative. Show absolute fees, source, incentives and token-holder capture separately.</p></div>
+<div class="item"><b>3 · Derivatives reset</b><p>Funding ≤0.01% per 8h and spot volume growth exceeds derivatives volume growth. Add OI, liquidations, multi-venue coverage and freshness checks.</p></div>
+<div class="notice info">These rules are specified but not yet firing: required wallet labels, protocol-fee series and derivatives coverage are not connected. No alert should be simulated from missing data.</div>
+</div></div>
+<div class="card s12"><h2>Required diligence for every asset</h2><div class="three"><div><b>Fundamentals & on-chain</b><p class="muted small">30d active wallets, TVL, DEX volume, protocol fees/revenue, incentives, paid usage and retention. Keep fees, revenue and token-holder capture distinct.</p></div><div><b>Developer & supply</b><p class="muted small">30d commits, active contributors, PR/release quality, official repo mapping, circulating/FDV, and 90/120/150-day unlock calendar.</p></div><div><b>Risk & execution</b><p class="muted small">CEX/DEX depth at defined notionals, spread/slippage, audit scope/date/findings, admin keys, multisig/timelock and contract verification.</p></div></div></div>
+<div class="card s12"><h2>Data quality and status</h2><p class="muted">No market metric is populated from the user's unverified narrative snapshots. Connectors are staged by source and budget: public GitHub, official project APIs, DefiLlama, explorers and exchange public feeds first; Nansen/Arkham, Dune, Token Terminal, CoinGlass and Santiment only after provider access, licensing and budget are approved.</p><p class="small muted">Full implementation contract: <a href="https://github.com/tematesmokaw-ops/UnderWater/blob/main/docs/ATLAS_CRYPTO_RESEARCH_SPEC_2026-2027.md" target="_blank" rel="noreferrer">ATLAS Crypto Research Specification 2026–2027</a>.</p></div>
 </div></section></main><footer>ATLAS Intelligence · live public market data · paper trading only · no broker account access, no wallet access, no live orders or withdrawals.</footer></div>
 <script>
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
@@ -258,4 +278,37 @@ refreshGlobal();
 $('#refreshLive').onclick=refreshLive;
 
 renderLedger();
+
+const atlasCryptoUniverse=[
+["VIRTUAL","Virtuals Protocol","agents",2,"Agent deployment, paid usage, wallet activity, fee capture and supply schedule","standard"],
+["FET","Artificial Superintelligence Alliance","agents",3,"Agent/data marketplace usage, merger coordination, token utility and fee capture","standard"],
+["NEAR","NEAR Protocol","agents",1,"Chain activity, stablecoin liquidity, AI inference/agent integrations, fees and staking utility","standard"],
+["SAHARA","Sahara AI","agents",2,"Paid model-call demand, staking-credit mechanics, emissions and dilution","standard"],
+["KERNEL","Kernel","agents",3,"Resolve official project, chain, contract, token identity and liquidity before analysis","identity"],
+["AUT","Autonomy","agents",3,"Resolve official project, chain, contract, token identity and liquidity before analysis","identity"],
+["AGT","AgentSwap","agents",3,"Resolve official project, chain, contract, token identity and liquidity before analysis","identity"],
+["TAO","Bittensor","compute",1,"Subnet demand, validator economics, emissions, subnet concentration and liquidity","standard"],
+["VVV","Venice Token","compute",1,"Paid inference, stake-to-capacity, revenue/buybacks, emissions and concentration","standard"],
+["RENDER","Render","compute",2,"Paid GPU jobs, active demand, job pricing, supply and token capture","standard"],
+["ICP","Internet Computer","compute",3,"Canister usage, compute/storage demand, fees, cycles and developer activity","standard"],
+["FIL","Filecoin","compute",3,"Paid storage deals, utilization, renewals, emissions and AI dataset demand","standard"],
+["GRT","The Graph","compute",3,"Query fees, indexer economics, delegation, usage and token capture","standard"],
+["DEGEN","Degen","social",3,"Farcaster usage, tipping volume, creator retention, L3 activity and emissions","standard"],
+["TOSHI","Toshi","social",3,"Verify contract, holder distribution, organic liquidity and Base ecosystem activity","standard"],
+["BRETT","Brett","social",3,"Verify contract, holder concentration, organic liquidity and Base beta","standard"],
+["PENGU","Pudgy Penguins","social",3,"Consumer distribution, product sales, card usage, brand engagement and token capture","standard"],
+["ONDO","Ondo","rwa",2,"Tokenized asset AUM, holders, fees, distribution, regulatory and unlock risks","standard"],
+["LINK","Chainlink","rwa",1,"CCIP adoption, oracle service revenue, staking, integrations and token capture","standard"],
+["ZEC","Zcash","rwa",3,"Shielded-pool usage, wallet adoption, privacy demand, governance and exchange risk","standard"]
+];
+const categoryNames={agents:"AI agents & execution",compute:"AI compute / data",social:"Base SocialFi / culture",rwa:"RWA / privacy"};
+function renderCryptoUniverse(){
+ const cat=$('#cryptoCategory')?.value||'all',tier=$('#cryptoTier')?.value||'all',body=$('#cryptoUniverseRows');if(!body)return;
+ body.innerHTML=atlasCryptoUniverse.filter(x=>(cat==='all'||x[2]===cat)&&(tier==='all'||String(x[3])===tier)).map(x=>{
+ const tierLabel=x[3]===1?'Tier 1 · Priority':x[3]===2?'Tier 2 · Selective':'Tier 3 · Deep audit';
+ const gate=x[5]==='identity'?'IDENTITY UNRESOLVED · HARD STOP':'Pending source-backed diligence';
+ return '<tr><td><b>'+esc(x[0])+'</b><br>'+esc(x[1])+'<br><span class="small muted">'+esc(x[4])+'</span></td><td>'+esc(categoryNames[x[2]])+'</td><td><span class="tag '+(x[3]===1?'good':x[3]===3?'warn':'')+'">'+tierLabel+'</span></td><td><span class="small '+(x[5]==='identity'?'':'muted')+'">'+gate+'</span></td><td><span class="tag">Not connected</span></td></tr>';
+ }).join('');
+}
+$('#cryptoCategory')?.addEventListener('change',renderCryptoUniverse);$('#cryptoTier')?.addEventListener('change',renderCryptoUniverse);renderCryptoUniverse();
 </script></body></html>
