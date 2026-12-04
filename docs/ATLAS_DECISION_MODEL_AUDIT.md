@@ -9,7 +9,7 @@
 
 The existing prototype's original confidence calculation counted metric families and source count. That is a measure of evidence breadth, not predictive confidence. It must not be presented as a probability or an asset-quality score. The updated decision API now reports weighted evidence coverage and freshness separately. No investment attractiveness score should be produced until the underlying metrics exist and have passed quality checks.
 
-Current database audit (2026-12-04): 20 registered asset rows; 0 observations, 0 provider runs, 0 alerts. The existing collector covers a narrow macro/compute/SEC subset and was scheduled weekly. It does not yet support robust per-token adoption, token capture, liquidity depth, security, unlocks, derivatives, social/news, biotech catalysts or equity fundamentals.
+Initial database audit (2026-12-04) found 20 registered assets but 0 observations, 0 provider runs and 0 alerts. After the audit, a one-time public Crypto.com bootstrap snapshot was written and verified: 75 observations across 15 assets and 5 market metrics (spot price, bid, ask, 24h venue volume and derived spread), plus 1 provider-run record. Five assets had no fresh matching Crypto.com pair at snapshot time: SAHARA, AGT, AUT, BRETT and ZEC. KERNEL did have a venue quote but remains identity-blocked. The scheduled collector has been expanded from weekly to daily. It still does not support robust per-token adoption, token capture, liquidity depth history, security audits, unlock calendars, derivatives, social/news, biotech catalysts or equity fundamentals.
 
 ## 2. Two separate scores — never collapse them
 
@@ -163,6 +163,8 @@ Do not infer:
 
 Implemented in this revision:
 - read-only Crypto.com REST quote fallback for paper simulation;
+- read-only top-50 Crypto.com order-book endpoint, depth-weighted paper VWAP, spread/impact caps, 0.5% venue-volume participation cap and stored execution-quality metadata;
+- 75 bootstrapped market observations across 15 assets, with source, timestamp, methodology, venue and quality metadata;
 - paper-ticket refresh before simulated orders;
 - NEAR and ALGO added to the spot quote watchlist;
 - clearer stale-quote error including observed quote age;
