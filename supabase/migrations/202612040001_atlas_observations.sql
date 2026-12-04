@@ -26,3 +26,13 @@ select cron.schedule(
   '15 4 * * *',
   $$delete from public.atlas_observations where observed_at < now() - interval '90 days'$$
 );
+
+-- Small daily database-only heartbeat to reduce the chance of a Free project
+-- being considered inactive. It does not call any upstream API.
+select cron.schedule(
+  'atlas-db-heartbeat',
+  '0 4 * * *',
+  $$insert into public.atlas_observations(source,metric,observed_at,value,unit,payload)
+    values ('ATLAS','db_heartbeat',date_trunc('day',now()),1,'ok','{"purpose":"database keepalive; no external API calls"}'::jsonb)
+    on conflict (source,metric,observed_at) do nothing$$
+);
