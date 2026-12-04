@@ -75,7 +75,7 @@
 <div class="card s12"><h2>Evidence scoring rules</h2><div class="three"><div><b>Grade A</b><p class="muted small">Primary filing, official API, audited statement or reproducible raw data.</p></div><div><b>Grade B</b><p class="muted small">Established research provider with transparent methodology and known update cadence.</p></div><div><b>Grade C / H</b><p class="muted small">Proxy, partial coverage, unverified claim or explicit hypothesis. Never treat as confirmed fact.</p></div></div><div class="notice">Keep source snapshots and timestamps. Do not mix revised historical series with point-in-time observations without recording the revision.</div></div>
 </div></section>
 <section id="paper" class="view hide"><div class="grid">
-<div class="card s12"><div class="row"><h2>Paper trading simulator</h2><span class="tag warn">SIMULATION ONLY · NO EXCHANGE ORDERS</span></div><p class="muted small">Virtual starting balance: 10,000 USDT. Prices use Crypto.com public WebSocket data with a REST refresh fallback before each simulated order. Trades stay local to this browser; fees and slippage are assumptions, not actual execution costs.</p><div class="three"><div><div class="k">Virtual cash</div><div class="metric number" id="paperCash">10,000.00 USDT</div></div><div><div class="k">Portfolio value</div><div class="metric number" id="paperEquity">10,000.00 USDT</div></div><div><div class="k">Unrealized P&L</div><div class="metric number" id="paperUnrealized">0.00 USDT</div></div></div></div>
+<div class="card s12"><div class="row"><h2>Paper trading simulator</h2><span class="tag warn">SIMULATION ONLY · NO EXCHANGE ORDERS</span></div><p class="muted small">Virtual starting balance: 10,000 USDT. Prices use Crypto.com public WebSocket and REST data. Each simulated order requires a fresh top-50 order book, a spread below 100 bps, estimated impact below 100 bps, and notional no greater than 0.5% of venue 24h volume. Trades stay local to this browser; no live order is sent.</p><div class="three"><div><div class="k">Virtual cash</div><div class="metric number" id="paperCash">10,000.00 USDT</div></div><div><div class="k">Portfolio value</div><div class="metric number" id="paperEquity">10,000.00 USDT</div></div><div><div class="k">Unrealized P&L</div><div class="metric number" id="paperUnrealized">0.00 USDT</div></div></div></div>
 <div class="card s5"><h2>Simulated order ticket</h2><div class="field"><label>Instrument</label><select id="paperSymbol"><option>BTC_USDT</option><option>ETH_USDT</option><option>CRO_USDT</option><option>SOL_USDT</option><option>XRP_USDT</option><option>ADA_USDT</option><option>DOGE_USDT</option><option>LINK_USDT</option><option>NEAR_USDT</option><option>ALGO_USDT</option></select></div><div class="field"><label>Side</label><select id="paperSide"><option value="BUY">Buy</option><option value="SELL">Sell</option></select></div><div class="field"><label>Order notional (USDT)</label><input id="paperNotional" type="number" min="10" step="1" value="250"></div><div class="two"><div class="field"><label>Simulated fee</label><input value="0.10%" disabled></div><div class="field"><label>Simulated slippage</label><input value="0.05%" disabled></div></div><button class="btn" id="paperSubmit">Simulate paper order</button><p class="muted small" id="paperMessage">Waiting for latest Crypto.com price. Minimum simulated notional: 10 USDT.</p></div>
 <div class="card s7"><div class="row"><h2>Open paper positions</h2><button class="btn secondary" id="paperReset">Reset paper account</button></div><div id="paperPositions" class="stack"><p class="muted">No open positions.</p></div></div>
 <div class="card s12"><h2>Paper trade journal</h2><div id="paperTrades" class="stack"><p class="muted">No simulated trades yet.</p></div></div>
@@ -235,20 +235,39 @@ function renderPaper(){
  $('#paperTrades').innerHTML=p.trades.length?p.trades.slice(0,30).map(t=>'<div class="item"><div class="row"><b>'+esc(t.side)+' '+esc(t.instrument)+'</b><span class="tag">'+esc(t.time)+'</span></div><p>'+t.qty.toFixed(8)+' units · fill '+t.fill.toFixed(6)+' USDT · notional '+t.notional.toFixed(2)+' USDT · fee '+t.fee.toFixed(4)+' USDT</p><p class="small muted">'+esc(t.note)+'</p></div>').join(''):'<p class="muted">No simulated trades yet.</p>';
 }
 $('#paperSubmit').onclick=async()=>{
- await refreshCryptoRest();
- const sym=$('#paperSymbol').value,side=$('#paperSide').value,notional=Number($('#paperNotional').value),q=cryptoQuotes[sym],msg=$('#paperMessage');
- const quoteAgeMs=q?Date.now()-Date.parse(q.observed_at):Infinity;
- if(!q||!Number.isFinite(q.price)||q.price<=0||!Number.isFinite(quoteAgeMs)||quoteAgeMs<0||quoteAgeMs>120000){msg.textContent='Order blocked: no valid, fresh quote (maximum age 120 seconds). Current quote age: '+(Number.isFinite(quoteAgeMs)?Math.round(quoteAgeMs/1000)+' seconds':'unavailable')+'. Check the Crypto.com market feed and pair availability.';return;}
+ const sym=$('#paperSymbol').value,side=$('#paperSide').value,notional=Number($('#paperNotional').value),msg=$('#paperMessage');
  if(!Number.isFinite(notional)||notional<10){msg.textContent='Enter a notional of at least 10 USDT.';return;}
- const p=paperRead(),pos=p.positions[sym]||{qty:0,cost_basis:0,avg_cost:0},baseFill=side==='BUY'?(q.ask??q.price):(q.bid??q.price);
- if(!Number.isFinite(baseFill)||baseFill<=0){msg.textContent='Order blocked: executable bid/ask is unavailable.';return;}
- if(Number.isFinite(q.bid)&&Number.isFinite(q.ask)&&q.bid>0&&q.ask>0){const spreadBps=(q.ask-q.bid)/((q.ask+q.bid)/2)*10000;if(spreadBps>100){msg.textContent='Order blocked: quoted spread exceeds 100 basis points.';return;}}
+ await refreshCryptoRest();
+ const q=cryptoQuotes[sym],quoteAgeMs=q?Date.now()-Date.parse(q.observed_at):Infinity;
+ if(!q||!Number.isFinite(q.price)||q.price<=0||!Number.isFinite(quoteAgeMs)||quoteAgeMs<0||quoteAgeMs>120000){msg.textContent='Order blocked: no valid, fresh quote (maximum age 120 seconds). Current quote age: '+(Number.isFinite(quoteAgeMs)?Math.round(quoteAgeMs/1000)+' seconds':'unavailable')+'. Check the Crypto.com market feed and pair availability.';return;}
+ const venueVolume=Number(q.volume_24h_usd),maxNotional=venueVolume*0.005;
+ if(!Number.isFinite(venueVolume)||venueVolume<=0||notional>maxNotional){msg.textContent='Order blocked: notional exceeds 0.5% of Crypto.com 24h venue volume (venue-specific liquidity cap).';return;}
+ let book;
+ try{const br=await fetch('/api/crypto-book?instrument='+encodeURIComponent(sym),{headers:{Accept:'application/json'},cache:'no-store'});book=await br.json();if(!br.ok||!book.ok)throw new Error(book.error||'Order book unavailable');}
+ catch(e){msg.textContent='Order blocked: fresh order-book depth unavailable. '+e.message;return;}
+ if(!Number.isFinite(book.age_seconds)||book.age_seconds>15){msg.textContent='Order blocked: order book is older than 15 seconds.';return;}
+ const spreadBps=Number(book.spread_bps);
+ if(!Number.isFinite(spreadBps)||spreadBps<0||spreadBps>100){msg.textContent='Order blocked: order-book spread exceeds 100 basis points or is invalid.';return;}
+ const levels=side==='BUY'?book.asks:book.bids;
+ let remaining=notional,qtyAtBook=0,quoteSpent=0;
+ for(const level of levels||[]){
+  const price=Number(level.price),available=Number(level.quantity);
+  if(!Number.isFinite(price)||price<=0||!Number.isFinite(available)||available<=0)continue;
+  const take=Math.min(available,remaining/price);
+  qtyAtBook+=take;quoteSpent+=take*price;remaining-=take*price;
+  if(remaining<=0.01)break;
+ }
+ if(remaining>0.01||qtyAtBook<=0){msg.textContent='Order blocked: top-50 order-book depth cannot support this paper notional.';return;}
+ const vwap=quoteSpent/qtyAtBook,top=side==='BUY'?Number(book.best_ask):Number(book.best_bid);
+ const impactBps=side==='BUY'?(vwap/top-1)*10000:(1-vwap/top)*10000;
+ if(!Number.isFinite(impactBps)||impactBps>100){msg.textContent='Order blocked: estimated book impact exceeds 100 basis points.';return;}
+ const p=paperRead(),pos=p.positions[sym]||{qty:0,cost_basis:0,avg_cost:0},baseFill=vwap;
  const fill=baseFill*(side==='BUY'?1+PAPER_SLIP:1-PAPER_SLIP);
  if(side==='BUY'){
   const fee=notional*PAPER_FEE,total=notional+fee,qty=notional/fill;
   if(total>p.cash){msg.textContent='Order blocked: insufficient virtual cash.';return;}
   pos.qty+=qty;pos.cost_basis+=total;pos.avg_cost=pos.cost_basis/pos.qty;p.positions[sym]=pos;p.cash-=total;
-  p.trades.unshift({side,instrument:sym,qty,fill,notional,fee,time:new Date().toISOString(),note:'Paper fill; assumed 0.10% fee and 0.05% adverse slippage.'});
+  p.trades.unshift({side,instrument:sym,qty,fill,notional,fee,time:new Date().toISOString(),note:'Paper fill; top-50 order-book VWAP, 0.10% assumed fee and 0.05% additional adverse slippage.'});
  }else{
   const qty=notional/fill;
   if(qty>pos.qty+1e-10){msg.textContent='Order blocked: not enough units in the paper position.';return;}
