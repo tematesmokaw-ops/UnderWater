@@ -32,9 +32,9 @@ The collector refuses to run until Supabase URL and service-role key exist. The 
 | DefiLlama free API | Total stablecoin supply history and chain distribution | No API key | 2 |
 | Akash Console API | Public provider inventory, GPU capacity and active/available capacity | No API key | 1 |
 | SEC EDGAR Company Facts | Reported CapEx, R&D and revenue for Microsoft, Alphabet, Amazon and Meta | No API key; descriptive User-Agent required | Up to 4 |
-| Vast.ai | GPU offers and hourly spot pricing | API key required | Not called unless separately configured |
+| Vast.ai direct API | GPU offers and hourly spot pricing | API key required | Not integrated |
 
-At most 9 upstream requests per weekly run (plus database writes). No browser polling. The UI reads stored data only when its Live Data tab is opened or refreshed.
+At most 10 upstream requests per weekly run (plus database writes). No browser polling. The UI reads stored data only when its Live Data tab is opened or refreshed.
 
 Important data limitations:
 - Akash's active/total GPU units are a decentralized-network capacity proxy, not global AI compute utilization.
