@@ -68,6 +68,34 @@ function decide(asset, observations, timestamp){
     execution_mode:"PAPER_ONLY",live_execution_enabled:false
   };
 }
+async function getLiveMarketObservations(assets) {
+  const r=await fetch("https://api.crypto.com/exchange/v1/public/get-tickers",{headers:{Accept:"application/json"},signal:timeout});
+  if(!r.ok) throw new Error("Crypto.com public ticker HTTP "+r.status);
+  const body=await r.json();
+  if(Number(body.code)!==0||!Array.isArray(body.result?.data)) throw new Error("Crypto.com returned an invalid ticker payload");
+  const tickers=body.result.data,now=Date.now(),out=[],unavailable=[];
+  for(const asset of assets) {
+    const symbol=String(asset.symbol||"").toUpperCase();
+    const q=tickers.find(x=>x.i===symbol+"_USDT")||tickers.find(x=>x.i===symbol+"_USD");
+    if(!q){unavailable.push(symbol);continue;}
+    const t=Number(q.t),age=t>0?now-t:Infinity;
+    if(!Number.isFinite(age)||age< -30000||age>900000){unavailable.push(symbol);continue;}
+    const observed_at=new Date(t).toISOString(),unit=q.i.endsWith("_USDT")?"USDT":"USD";
+    const add=(metric,value,u,derived=false)=>{
+      if(value===null||value===undefined||!Number.isFinite(Number(value)))return;
+      out.push({asset_id:asset.asset_id,source:"Crypto.com",metric,observed_at,value:Number(value),unit:u,
+        quality_grade:"medium",stale_after_seconds:900,is_derived:derived});
+    };
+    add("spot_price",Number(q.a),unit);
+    add("spot_bid",Number(q.b),unit);
+    add("spot_ask",Number(q.k),unit);
+    add("spot_volume_24h_usd",Number(q.vv),"USD");
+    if(Number.isFinite(Number(q.b))&&Number(q.b)>0&&Number.isFinite(Number(q.k))&&Number(q.k)>0)
+      add("spot_spread_bps",(Number(q.k)-Number(q.b))/((Number(q.k)+Number(q.b))/2)*10000,"basis_points",true);
+  }
+  return {observations:out,unavailable,source:"Crypto.com",retrieved_at:new Date(now).toISOString()};
+}
+
 module.exports=async function handler(req,res){
   if(req.method!=="GET") return send(res,405,{error:"Method not allowed"});
   res.setHeader("Cache-Control","s-maxage=120, stale-while-revalidate=300");
@@ -96,12 +124,13 @@ module.exports=async function handler(req,res){
     }
     if(!ar.ok||!or.ok) return send(res,502,{error:"Research read failed",upstream_statuses:[ar.status,or.status],decisions:[]});
     const [assets,observations]=await Promise.all([ar.json(),or.json()]);
+    const liveMarket=await getLiveMarketObservations(assets).catch(e=>({observations:[],unavailable:assets.map(a=>a.symbol),source:"Crypto.com",error:String(e.message||e)}));
     const byAsset=new Map();
-    for(const o of observations){if(!o.asset_id)continue;if(!byAsset.has(o.asset_id))byAsset.set(o.asset_id,[]);byAsset.get(o.asset_id).push(o);}
+    for(const o of [...observations,...liveMarket.observations]){if(!o.asset_id)continue;if(!byAsset.has(o.asset_id))byAsset.set(o.asset_id,[]);byAsset.get(o.asset_id).push(o);}
     const ts=now();
     const decisions=assets.map(a=>decide(a,byAsset.get(a.asset_id)||[],ts));
     const counts=decisions.reduce((a,d)=>(a[d.status]=(a[d.status]||0)+1,a),{});
-    return send(res,200,{configured:true,generated_at:new Date(ts).toISOString(),mode:"LIVE_PUBLIC_DATA_PAPER_ONLY",asset_count:assets.length,observation_count:observations.length,counts,decisions,
+    return send(res,200,{configured:true,generated_at:new Date(ts).toISOString(),mode:"LIVE_PUBLIC_DATA_PAPER_ONLY",asset_count:assets.length,observation_count:observations.length,live_market_quotes_count:liveMarket.observations.length,market_provider:liveMarket,counts,decisions,
       governance:{live_execution_enabled:false,signing_enabled:false,order_submission_enabled:false,reason:"Live execution is disabled. This terminal produces research decisions only."}});
   }catch(e){return send(res,502,{error:"Decision pipeline unavailable",detail:String(e.message||e),decisions:[]});}
 };
