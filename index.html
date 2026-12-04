@@ -274,7 +274,7 @@ $('#paperSubmit').onclick=async()=>{
   const gross=qty*fill,fee=gross*PAPER_FEE,net=gross-fee,allocated=pos.cost_basis*(qty/pos.qty);
   pos.qty-=qty;pos.cost_basis-=allocated;p.cash+=net;
   if(pos.qty<=1e-10)delete p.positions[sym];else{pos.avg_cost=pos.cost_basis/pos.qty;p.positions[sym]=pos;}
-  p.trades.unshift({side,instrument:sym,qty,fill,notional:gross,fee,time:new Date().toISOString(),note:'Paper fill; assumed 0.10% fee and 0.05% adverse slippage. Realized P&L '+(net-allocated).toFixed(4)+' USDT.'});
+  p.trades.unshift({side,instrument:sym,qty,fill,notional:gross,fee,time:new Date().toISOString(),spread_bps:spreadBps,estimated_impact_bps:impactBps,book_observed_at:book.observed_at,quote_age_seconds:Math.round(quoteAgeMs/1000),note:'Paper fill; top-50 book VWAP, 0.10% fee and 0.05% adverse buffer. Realized P&L '+(net-allocated).toFixed(4)+' USDT.'});
  }
  paperWrite(p);renderPaper();msg.textContent='Paper order recorded locally. No Crypto.com order was sent.';
 };
