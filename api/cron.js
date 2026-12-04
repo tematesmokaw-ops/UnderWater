@@ -139,7 +139,8 @@ async function cryptoSpot(rows) {
     const quote=tickers.find(x=>x.i===symbol+"_USDT")||tickers.find(x=>x.i===symbol+"_USD");
     if(!quote){unmatched.push(symbol);continue;}
     const t=Number(quote.t),observedAt=t>0?new Date(t).toISOString():null;
-    const age=t>0?Math.max(0,(now-t)/1000):Infinity;
+    const rawAge=t>0?now-t:null;
+    const age=rawAge!==null&&rawAge>=-30000?Math.max(0,rawAge)/1000:Infinity;
     const price=Number(quote.a),bid=Number(quote.b),ask=Number(quote.k);
     if(!observedAt||!Number.isFinite(price)||price<=0){unmatched.push(symbol);continue;}
     const unit=quote.i.endsWith("_USDT")?"USDT":"USD";
