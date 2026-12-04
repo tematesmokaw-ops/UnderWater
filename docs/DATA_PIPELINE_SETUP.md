@@ -7,8 +7,8 @@ The Vercel project is on a Hobby team and the source repository is owned by a Gi
 In GitHub → Settings → Secrets and variables → Actions:
 
 1. Add repository secret `VERCEL_TOKEN` from Vercel Account Settings → Tokens. Use the least-privileged token scope available.
-2. Add repository variable `VERCEL_CLI_VERSION` with an exact reviewed Vercel CLI version (for example, the version your maintainer has tested).
-3. Push to `main` or run the workflow manually. It deploys to the existing Vercel project.
+
+2. Push to `main` or run the workflow manually. It uses Vercel CLI 68.6.0, verified in the latest production build.
 
 The non-secret organization/project IDs are pinned in `.vercel/project.json` and the workflow. Do not commit the Vercel token.
 
@@ -31,14 +31,14 @@ Supabase Free currently includes 500 MB database per project, 5 GB egress, and c
 | FRED public graph CSV | US high-yield and broad corporate option-adjusted spreads | No API key for graph CSV downloads | 2 |
 | DefiLlama free API | Total stablecoin supply history and chain distribution | No API key | 2 |
 | Akash Console API | Public provider inventory, GPU capacity and active/available capacity | No API key | 1 |
-| SEC EDGAR Company Facts | Reported CapEx, R&D and revenue for Microsoft, Alphabet, Amazon and Meta | No API key; descriptive User-Agent required | Up to 4 |
+| United Compute | Aggregated GPU offers, per-GPU hourly pricing, offer freshness and provider breadth | No API key; CC BY 4.0 attribution | 1 |\n| SEC EDGAR Company Facts | Reported CapEx, R&D and revenue for Microsoft, Alphabet, Amazon and Meta | No API key; descriptive User-Agent required | Up to 4 |
 | Vast.ai direct API | GPU offers and hourly spot pricing | API key required | Not integrated |
 
 At most 10 upstream requests per weekly run (plus database writes). FRED's formal JSON API requires a key; this initial connector uses the unkeyed graph CSV download route, which is a download interface rather than a versioned API contract. It may change, so monitor failures. No browser polling. The UI reads stored data only when its Live Data tab is opened or refreshed.
 
 Important data limitations:
 - Akash's active/total GPU units are a decentralized-network capacity proxy, not global AI compute utilization.
-- Akash's public inventory endpoint does not supply a comparable global H100/H200 spot price. Vast.ai's API requires an account key; do not infer price from capacity.
+- United Compute aggregates provider offers; prices are asking prices and availability can be stale. Preserve freshness, provider count and CC BY 4.0 attribution; it is not realized workload utilization.\n- Vast.ai's direct API requires an account API key; direct integration is not enabled.
 - SEC XBRL values are reported filing facts. Cash-flow values may be year-to-date or annual; compare matching periods and tags before calculating growth.
 - FRED spread series are macro credit indicators, not direct measures of software budgets.
 - Stablecoin circulating supply and chain distribution are not the same as exchange net flows or spot-market buying pressure.
