@@ -1,34 +1,51 @@
-# ATLAS — Crypto Intelligence Terminal
+# ATLAS Intelligence — Meta-Scout Console
 
-A dependency-free, responsive browser prototype for a 20-token research universe.
+A dependency-free, responsive browser research console for a 3–6 month decision horizon. Open `index.html` in a modern browser; no package installation or build step is required.
 
-## Run
-Open `index.html` in a modern browser. No build step or package install is required.
+## Modules
 
-## Included
-- 20-token watchlist with category filtering and search
-- Research status flags and identity-risk notes
-- Due-diligence checklist and source architecture
-- Signal definitions for fee/price divergence, exchange outflows and funding reset
-- Local paper order ticket with cash, holdings and per-order notional checks
-- CSV export of simulated fills
-- Cross-sector rotation radar for Base and NEAR, with manually sourced inputs and explicit missing-data handling
-- No wallet connection, private-key handling, API key storage or live transaction capability
+- **Command view:** research priorities, evidence status, guardrails and drawdown-recovery arithmetic.
+- **Technology radar:** open-source velocity, model registry adoption, preprint clusters, package ecosystems, talent/company formation and discovery-platform evaluation.
+- **ROI & monetization:** workflow opportunity archetypes, buyer proof metrics, outcome pricing considerations, unit economics and a 90-day payback calculator.
+- **Capital flows:** venture funding normalization, credit spreads, hyperscaler CapEx, SEC filings, GPU compute markets and DePIN/on-chain resource demand.
+- **3–6 month scenarios:** sticky contraction, liquidity stabilization and renewed risk shock, with conditional evidence to monitor.
+- **Evidence ledger:** manually sourced observations, timestamps, evidence grades, local browser storage and CSV export.
 
-## Data quality and safety
-Prices and quantitative signals are intentionally blank; the app does not fabricate current market data. Tickers are not unique identifiers. Production integrations must pin chain IDs, contract addresses, official docs and token metadata. The radar is diagnostic, not a forecast. Social spikes alone are not buy signals, and whale selling can veto a positive rotation score.
+## Data and deployment status
 
-`AUT` is ambiguous and the Autentic project's official site states its AUT token project was closed. `AGT` is ambiguous; multiple unrelated projects use the ticker. `KERNEL` maps to KernelDAO's governance token; the supplied multi-agent coordination description is not established by that mapping.
+The dashboard is a static front end. It does **not** currently connect to live APIs, a database, a scheduled job, a broker, a wallet or an execution engine. All live-feed counters start at zero; source names and links are research targets, not claims of active integrations. Scenario content is qualitative and illustrative, not a forecast.
 
-## Production architecture
-1. Backend market-data service with server-side caching and normalized provider adapters.
-2. Fundamentals from DeFiLlama where available.
-3. Derivatives data from a licensed provider; keep credentials server-side.
-4. Developer telemetry from GitHub with a reviewed canonical-repository registry.
-5. Wallet flows from a licensed provider or reproducible chain-indexer queries, with entity-label confidence.
-6. Base chain data via Etherscan API v2 (`chainid=8453`); index stablecoin/bridge flows and DEX swap events.
-7. Farcaster via Neynar and X via the official API; deduplicate authors, filter spam/bots and retain source provenance.
-8. Deterministic signal engine with timestamps, provenance, null handling and freshness gates.
+Evidence observations and scenario snapshots are stored in the browser's localStorage. They are not synced across devices or sent to GitHub/Vercel. Export the ledger to CSV to retain a copy. Do not enter credentials, private keys or sensitive account data.
 
-## Trading boundary
-Paper trading only. No live wallet or exchange execution is implemented. Any future live execution must use an isolated signer, explicit per-order user authorization, strict risk limits, audit logs and a kill switch. Never expose private keys or seed phrases to an LLM.
+The latest production deployment is hosted on Vercel. The Git repository is updated, but its Git provider connection is not yet linked to the Vercel project; future Git commits therefore need a new deployment until that connection is completed.
+
+## Research discipline
+
+- Record source, timestamp, unit, methodology and evidence grade.
+- Distinguish observed facts, derived indicators and hypotheses.
+- Do not impute missing values or treat social attention as paid demand.
+- Normalize series for coverage, age, seasonality, revisions, bots and incentives.
+- For backtests, use point-in-time data, fees, slippage, liquidity and out-of-sample validation.
+- Treat 13F as delayed/incomplete; inspect SEC filing context and transaction codes.
+- Scenario outputs do not prescribe asset allocation or trade execution.
+
+## Candidate public sources
+
+- GitHub REST API: https://docs.github.com/en/rest
+- Hugging Face Hub: https://huggingface.co/docs/hub/api
+- arXiv API: https://info.arxiv.org/help/api/
+- PyPI Stats: https://pypistats.org/api/
+- npm API: https://api.npmjs.org/
+- SEC EDGAR: https://www.sec.gov/edgar/search/
+- FRED: https://fred.stlouisfed.org/
+- FINRA data: https://www.finra.org/finra-data
+- NVCA research: https://nvca.org/research/
+- Carta Data: https://carta.com/data/
+- DefiLlama: https://defillama.com/
+- BaseScan: https://basescan.org/
+
+These links are candidate sources. Verify terms, rate limits, coverage, licensing and update cadence before integrating them.
+
+## Safety boundary
+
+ATLAS is a research and paper-analysis interface. It has no wallet access, private-key handling, broker connection, live order routing or autonomous portfolio execution. Human review is required for any future production change.
