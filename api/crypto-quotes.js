@@ -7,7 +7,7 @@ module.exports=async function handler(req,res) {
   res.setHeader("Cache-Control","no-store, max-age=0");
   try {
     const upstream=await fetch("https://api.crypto.com/exchange/v1/public/get-tickers",{
-      headers:{Accept:"application/json"},signal:timeout
+      headers:{Accept:"application/json"},signal:timeout()
     });
     if(!upstream.ok) return res.status(502).json({ok:false,source:"Crypto.com",error:"Public ticker request failed: HTTP "+upstream.status});
     const body=await upstream.json();
