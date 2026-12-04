@@ -22,7 +22,7 @@ The non-secret organization/project IDs are pinned in `.vercel/project.json` and
 3. `CRON_SECRET` is already configured as a sensitive Vercel production environment variable.
 4. Redeploy production after setting variables. The weekly Sunday 06:15 UTC cron will then collect data.
 
-Supabase Free currently includes 500 MB database per project, 5 GB egress, and can pause projects after a week of low activity. The 90-day retention policy limits stored history, but does not prevent inactivity pausing or egress limits. The collector refuses to run until Supabase URL and service-role key exist. The public read endpoint exposes only market observation rows. The service-role key is server-only. Browser users must never receive it.
+Supabase Free currently includes 500 MB database per project, 5 GB egress, and can pause projects after a week of low activity. The 90-day retention policy limits stored history, but does not prevent inactivity pausing or egress limits. An additional daily database-only heartbeat is scheduled to reduce idle-pause risk without making upstream API calls; it cannot guarantee that Supabase will keep the project active. The collector refuses to run until Supabase URL and service-role key exist. The public read endpoint exposes only market observation rows. The service-role key is server-only. Browser users must never receive it.
 
 ## Data sources and weekly request budget
 
