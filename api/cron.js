@@ -21,7 +21,7 @@ async function credit(rows) {
   await Promise.all(ids.map(async id=>{
     const res=await get(`https://fred.stlouisfed.org/graph/fredgraph.csv?id=${id}`);
     const all=csvRows(await res.text()).slice(-30);
-    for(const [date,value] of all) add(rows,"FRED",id,Number(value),"percentage_points",{date,series_id:id});
+    for(const [date,value] of all) add(rows,"FRED",id,Number(value),"percentage_points",{date,series_id:id},new Date(date+"T00:00:00Z").toISOString());
   }));
 }
 async function stablecoins(rows) {
@@ -33,11 +33,11 @@ async function stablecoins(rows) {
   for(const p of recent) {
     const v=p.totalCirculating||{};
     const usd=Number(v.peggedUSD);
-    if(Number.isFinite(usd)) add(rows,"DefiLlama","stablecoin_supply_usd",usd,"USD",{date:p.date,method:"USD-pegged circulating supply"});
+    if(Number.isFinite(usd)) add(rows,"DefiLlama","stablecoin_supply_usd",usd,"USD",{date:new Date(Number(p.date)*1000).toISOString(),method:"USD-pegged circulating supply"},new Date(Number(p.date)*1000).toISOString());
   }
   for(const c of (Array.isArray(chains)?chains:[])) {
     const n=Number(c.totalCirculatingUSD);
-    if(Number.isFinite(n)) add(rows,"DefiLlama","stablecoin_chain_supply_usd",n,"USD",{chain:c.name});
+    if(Number.isFinite(n)) { const slug=String(c.name||"unknown").toLowerCase().replace(/[^a-z0-9]+/g,"_"); add(rows,"DefiLlama","stablecoin_chain_supply_usd_"+slug,n,"USD",{chain:c.name}); }
   }
 }
 async function akash(rows) {
@@ -80,7 +80,7 @@ async function sec(rows) {
     const rnd=extractFact(facts,["ResearchAndDevelopmentExpense"]);
     const revenue=extractFact(facts,["RevenueFromContractWithCustomerExcludingAssessedTax","Revenues"]);
     for(const [metric,x] of [["capex_cash",capex],["research_and_development",rnd],["revenue",revenue]]) {
-      if(x) add(rows,"SEC",metric,x.value,x.unit,{company:name,cik,period:x.period,filed:x.filed,form:x.form,tag:x.tag});
+      if(x) add(rows,"SEC",name.toLowerCase().replace(/[^a-z0-9]+/g,"_")+"_"+metric,x.value,x.unit,{company:name,cik,period:x.period,filed:x.filed,form:x.form,tag:x.tag},new Date(x.filed+"T00:00:00Z").toISOString());
     }
   }));
   return {companies:CIKS.length};
