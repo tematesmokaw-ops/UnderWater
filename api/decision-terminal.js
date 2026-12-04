@@ -68,12 +68,8 @@ function decide(asset, observations, timestamp){
     execution_mode:"PAPER_ONLY",live_execution_enabled:false
   };
 }
-async function getLiveMarketObservations(assets) {
-  const r=await fetch("https://api.crypto.com/exchange/v1/public/get-tickers",{headers:{Accept:"application/json"},signal:timeout()});
-  if(!r.ok) throw new Error("Crypto.com public ticker HTTP "+r.status);
-  const body=await r.json();
-  if(Number(body.code)!==0||!Array.isArray(body.result?.data)) throw new Error("Crypto.com returned an invalid ticker payload");
-  const tickers=body.result.data,now=Date.now(),out=[],unavailable=[];
+function getLiveMarketObservations(assets,tickers) {
+  const now=Date.now(),out=[],unavailable=[];
   for(const asset of assets) {
     const symbol=String(asset.symbol||"").toUpperCase();
     const q=tickers.find(x=>x.i===symbol+"_USDT")||tickers.find(x=>x.i===symbol+"_USD");
@@ -97,7 +93,6 @@ async function getLiveMarketObservations(assets) {
   }
   return {observations:out,unavailable,source:"Crypto.com",retrieved_at:new Date(now).toISOString()};
 }
-
 module.exports=async function handler(req,res){
   if(req.method!=="GET") return send(res,405,{error:"Method not allowed"});
   res.setHeader("Cache-Control","s-maxage=120, stale-while-revalidate=300");
@@ -115,9 +110,10 @@ module.exports=async function handler(req,res){
     obsUrl.searchParams.set("order","observed_at.desc");
     obsUrl.searchParams.set("limit","2000");
     // Two bounded, batched reads; no per-token RPC calls.
-    const [ar,or]=await Promise.all([
-      fetch(assetsUrl,{headers,signal:timeout}),
-      fetch(obsUrl,{headers,signal:timeout})
+    const [ar,or,tr]=await Promise.all([
+      fetch(assetsUrl,{headers,signal:timeout()}),
+      fetch(obsUrl,{headers,signal:timeout()}),
+      fetch("https://api.crypto.com/exchange/v1/public/get-tickers",{headers:{Accept:"application/json"},signal:timeout()}).catch(()=>null)
     ]);
     if(ar.status===429||or.status===429){
       const retry=ar.status===429?ar.headers.get("retry-after"):or.headers.get("retry-after");
@@ -126,13 +122,20 @@ module.exports=async function handler(req,res){
     }
     if(!ar.ok||!or.ok) return send(res,502,{error:"Research read failed",upstream_statuses:[ar.status,or.status],decisions:[]});
     const [assets,observations]=await Promise.all([ar.json(),or.json()]);
-    const liveMarket=await getLiveMarketObservations(assets).catch(e=>({observations:[],unavailable:assets.map(a=>a.symbol),source:"Crypto.com",error:String(e.message||e)}));
+    let liveMarket;
+    if(!tr||!tr.ok) liveMarket={observations:[],unavailable:assets.map(a=>a.symbol),source:"Crypto.com",error:"Public ticker feed unavailable"};
+    else {
+      const tickerBody=await tr.json();
+      liveMarket=Number(tickerBody.code)===0&&Array.isArray(tickerBody.result?.data)
+        ?getLiveMarketObservations(assets,tickerBody.result.data)
+        :{observations:[],unavailable:assets.map(a=>a.symbol),source:"Crypto.com",error:"Invalid public ticker response"};
+    }
     const byAsset=new Map();
     for(const o of [...observations,...liveMarket.observations]){if(!o.asset_id)continue;if(!byAsset.has(o.asset_id))byAsset.set(o.asset_id,[]);byAsset.get(o.asset_id).push(o);}
     const ts=now();
     const decisions=assets.map(a=>decide(a,byAsset.get(a.asset_id)||[],ts));
     const counts=decisions.reduce((a,d)=>(a[d.status]=(a[d.status]||0)+1,a),{});
-    return send(res,200,{configured:true,generated_at:new Date(ts).toISOString(),mode:"LIVE_PUBLIC_DATA_PAPER_ONLY",asset_count:assets.length,observation_count:observations.length,live_market_quotes_count:liveMarket.observations.length,market_provider:liveMarket,counts,decisions,
+    return send(res,200,{configured:true,generated_at:new Date(ts).toISOString(),mode:"LIVE_PUBLIC_DATA_PAPER_ONLY",asset_count:assets.length,observation_count:observations.length,live_market_observation_count:liveMarket.observations.length,live_market_assets_count:assets.length-liveMarket.unavailable.length,market_provider:liveMarket,counts,decisions,
       governance:{live_execution_enabled:false,signing_enabled:false,order_submission_enabled:false,reason:"Live execution is disabled. This terminal produces research decisions only."}});
   }catch(e){return send(res,502,{error:"Decision pipeline unavailable",detail:String(e.message||e),decisions:[]});}
 };
