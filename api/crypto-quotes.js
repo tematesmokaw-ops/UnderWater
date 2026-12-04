@@ -18,7 +18,8 @@ module.exports=async function handler(req,res) {
     const now=Date.now();
     const data=body.result.data.filter(x=>!allow||allow.has(x.i)).map(x=>{
       const t=Number(x.t);
-      const age=t>0?Math.max(0,now-t):null;
+      const rawAge=t>0?now-t:null;
+      const age=rawAge!==null&&rawAge>=-30000?Math.max(0,rawAge):null;
       const n=v=>v===null||v===undefined||v===""?null:(Number.isFinite(Number(v))?Number(v):null);
       return {
         instrument:x.i||null,price:n(x.a),change_24h_pct:n(x.c)===null?null:n(x.c)*100,
