@@ -3,50 +3,67 @@ const timeout=AbortSignal.timeout(9000);
 const CACHE_SECONDS=120;
 const now=()=>Date.now();
 function send(res,status,body){return res.status(status).json(body);}
+const FACTOR_WEIGHTS={market:18,adoption:18,economics:18,supply:12,security:12,development:8,derivatives:6,macro:4,catalysts:4};
+const DEFAULT_FRESHNESS_SECONDS={market:900,adoption:172800,economics:604800,supply:2592000,security:2592000,development:1209600,derivatives:900,macro:604800,catalysts:172800};
 function groupMetric(metric){
   const m=String(metric||"").toLowerCase();
-  if(/price|market_cap|volume|spread|depth|liquidity/.test(m)) return "market";
-  if(/active_wallet|active_address|transaction|user|holder/.test(m)) return "adoption";
-  if(/fee|revenue|tvl|protocol_volume|stablecoin/.test(m)) return "economics";
-  if(/commit|contributor|release|github|developer/.test(m)) return "development";
-  if(/unlock|circulating_supply|emission|supply/.test(m)) return "supply";
-  if(/audit|exploit|admin|security|governance/.test(m)) return "security";
-  if(/funding|open_interest|liquidation|basis/.test(m)) return "derivatives";
+  if(/price|market_cap|volume|spread|depth|liquidity|order_book/.test(m)) return "market";
+  if(/active_wallet|active_address|transaction|user|holder|retention|cohort/.test(m)) return "adoption";
+  if(/fee|revenue|tvl|protocol_volume|stablecoin|token_capture|buyback|staking_reward/.test(m)) return "economics";
+  if(/commit|contributor|release|github|developer|integration|sdk/.test(m)) return "development";
+  if(/unlock|circulating_supply|emission|supply|vesting|fdv/.test(m)) return "supply";
+  if(/audit|exploit|admin|security|governance|contract_verified|multisig/.test(m)) return "security";
+  if(/funding|open_interest|liquidation|basis|long_short/.test(m)) return "derivatives";
+  if(/yield|treasury|credit|real_rate|dxy|fomc|macro|etf_flow|btc_dominance|credit_spread/.test(m)) return "macro";
+  if(/news|sentiment|social|mentions|catalyst|headline|event_risk/.test(m)) return "catalysts";
   return null;
 }
 function decide(asset, observations, timestamp){
-  const reasons=[], groups=new Set(), sources=new Set();
-  let newest=0;
+  const reasons=[], groups=new Set(), sources=new Set(), latestByFactor={};
+  const identityBlocked=asset.identity_gate===true || asset.identity_status==="blocked";
   for(const o of observations){
     const t=Date.parse(o.observed_at||"");
     if(!Number.isFinite(t)) continue;
-    newest=Math.max(newest,t);
     const g=groupMetric(o.metric);
-    if(g){groups.add(g); if(o.source)sources.add(o.source);}
+    if(!g) continue;
+    if(!latestByFactor[g]||t>latestByFactor[g].time) latestByFactor[g]={time:t,source:o.source,metric:o.metric,stale_after_seconds:o.stale_after_seconds};
+    if(o.source)sources.add(o.source);
   }
+  let coverage=0,staleFactors=[],freshFactors=[];
+  for(const [factor,weight] of Object.entries(FACTOR_WEIGHTS)){
+    const item=latestByFactor[factor];
+    const maxAge=item?.stale_after_seconds||DEFAULT_FRESHNESS_SECONDS[factor];
+    const age=item?(timestamp-item.time)/1000:null;
+    const fresh=item&&age>=0&&age<=maxAge;
+    if(fresh){groups.add(factor);coverage+=weight;freshFactors.push(factor);}
+    else if(item)staleFactors.push({factor,age_seconds:Math.round(age),max_age_seconds:maxAge});
+  }
+  const marketFresh=groups.has("market");
+  const securityFresh=groups.has("security");
+  const newest=Object.values(latestByFactor).reduce((m,x)=>Math.max(m,x.time),0);
   const ageHours=newest?(timestamp-newest)/3600000:null;
-  const stale=ageHours===null||ageHours>72;
-  const identityBlocked=asset.identity_gate===true || asset.identity_status==="blocked";
   if(identityBlocked) reasons.push("Token identity is explicitly blocked; hard stop.");
-  else if(asset.identity_status!=="verified") reasons.push("Canonical token/contract verification is incomplete; research-only, never execution-eligible.");
-  if(stale) reasons.push("No sufficiently recent asset-level evidence (72-hour freshness limit).");
-  if(groups.size<4) reasons.push("Insufficient independent evidence categories; minimum four required.");
-  if(!groups.has("market")) reasons.push("No current asset-specific market/liquidity evidence.");
-  if(!groups.has("security")) reasons.push("Security and governance evidence is missing.");
-  const confidence=Math.min(1,groups.size/7)*(sources.size>=2?1:0.75)*(stale?0.25:1);
-  let status="INSUFFICIENT EVIDENCE";
-  let action="HOLD / OBSERVE";
+  else if(asset.identity_status!=="verified") reasons.push("Canonical token/contract verification is incomplete; research-only.");
+  if(!marketFresh) reasons.push("No fresh asset-level market quote within the market freshness limit.");
+  if(groups.size<4) reasons.push("Insufficient independent fresh evidence categories; minimum four required.");
+  if(!securityFresh) reasons.push("Security and governance evidence is missing or stale.");
+  if(staleFactors.length) reasons.push("One or more evidence categories are stale; see factor freshness details.");
+  const coveragePct=Number(coverage.toFixed(1));
+  let status="INSUFFICIENT EVIDENCE",action="HOLD / OBSERVE";
   if(identityBlocked){status="HARD STOP";action="BLOCK";}
-  else if(!stale && groups.size>=4 && groups.has("market") && groups.has("security")){
+  else if(marketFresh&&securityFresh&&groups.size>=4){
     status="RESEARCH QUALIFIED";
-    action="ELIGIBLE FOR PAPER REVIEW";
-    reasons.push("Research gate passed; separate portfolio, liquidity and paper-fill checks still required.");
+    action=asset.identity_status==="verified"?"ELIGIBLE FOR PAPER REVIEW":"RESEARCH ONLY · VERIFY IDENTITY";
+    reasons.push("Evidence coverage passed the minimum research gate; this is not a return forecast or a live trade instruction.");
   }
   return {
     asset_id:asset.asset_id,symbol:asset.symbol,name:asset.name,tier:asset.research_tier,
-    status,action,confidence:Number(confidence.toFixed(2)),evidence_categories:[...groups],
-    source_count:sources.size,latest_observation_at:newest?new Date(newest).toISOString():null,
+    status,action,confidence:Number((coveragePct/100).toFixed(2)),evidence_coverage_pct:coveragePct,
+    factor_weights:FACTOR_WEIGHTS,fresh_factors:freshFactors,stale_factors:staleFactors,
+    evidence_categories:[...groups],source_count:sources.size,
+    latest_observation_at:newest?new Date(newest).toISOString():null,
     evidence_age_hours:ageHours===null?null:Number(ageHours.toFixed(1)),reasons,
+    score_type:"EVIDENCE_COVERAGE_NOT_RETURN_PROBABILITY",
     execution_mode:"PAPER_ONLY",live_execution_enabled:false
   };
 }
