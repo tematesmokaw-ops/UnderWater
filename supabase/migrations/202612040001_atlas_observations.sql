@@ -18,7 +18,9 @@ grant select,insert,update,delete on public.atlas_observations to service_role;
 grant usage,select on sequence public.atlas_observations_id_seq to service_role;
 
 -- Supabase scheduled cleanup. Requires pg_cron enabled in the project.
-create extension if not exists pg_cron;
+create extension if not exists pg_cron with schema pg_catalog;
+grant usage on schema cron to postgres;
+grant all privileges on all tables in schema cron to postgres;
 select cron.schedule(
   'atlas-retention-90d',
   '15 4 * * *',
