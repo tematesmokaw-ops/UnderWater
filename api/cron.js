@@ -120,12 +120,56 @@ async function gpuPrices(rows) {
   return {offers:offers.length,price_groups:groups.size,updated_at:data.updated_at||null};
 }
 
+async function cryptoSpot(rows) {
+  const base=process.env.SUPABASE_URL?.replace(/\/$/,"");
+  const key=(process.env.SUPABASE_SERVICE_ROLE_KEY||process.env.SB_SECRET);
+  const assetsUrl=new URL(base+"/rest/v1/atlas_assets");
+  assetsUrl.searchParams.set("select","asset_id,symbol,name,identity_status");
+  assetsUrl.searchParams.set("enabled","eq.true");
+  const [ar,tr]=await Promise.all([
+    fetch(assetsUrl,{headers:{apikey:key,Authorization:"Bearer "+key,Accept:"application/json"},signal:timeout()}),
+    get("https://api.crypto.com/exchange/v1/public/get-tickers")
+  ]);
+  if(!ar.ok) throw new Error("Asset registry read failed: HTTP "+ar.status);
+  const assets=await ar.json(),body=await tr.json();
+  if(Number(body.code)!==0||!Array.isArray(body.result?.data)) throw new Error("Crypto.com ticker response was invalid");
+  const tickers=body.result.data,now=Date.now(),matched=[],unmatched=[];
+  for(const asset of assets) {
+    const symbol=String(asset.symbol||"").toUpperCase();
+    const quote=tickers.find(x=>x.i===symbol+"_USDT")||tickers.find(x=>x.i===symbol+"_USD");
+    if(!quote){unmatched.push(symbol);continue;}
+    const t=Number(quote.t),observedAt=t>0?new Date(t).toISOString():null;
+    const age=t>0?Math.max(0,(now-t)/1000):Infinity;
+    const price=Number(quote.a),bid=Number(quote.b),ask=Number(quote.k);
+    if(!observedAt||!Number.isFinite(price)||price<=0){unmatched.push(symbol);continue;}
+    const unit=quote.i.endsWith("_USDT")?"USDT":"USD";
+    const common={asset_id:asset.asset_id,source:"Crypto.com",observed_at:observedAt,
+      source_url:"https://exchange-developer.crypto.com/exchange/v1/docs/api/rest-single-page/",
+      methodology:"Single-venue public spot ticker. Matched by exact exchange instrument symbol only; this does not verify token contract identity or represent consolidated market liquidity.",
+      coverage:{venue:"Crypto.com Exchange",instrument:quote.i,identity_status:asset.identity_status,market_type:"spot"},
+      quality_grade:age<=900?"medium":"low",stale_after_seconds:900,is_derived:false};
+    const push=(metric,value,u,payload={})=>{
+      if(value===null||value===undefined||!Number.isFinite(Number(value)))return;
+      rows.push({...common,metric,value:Number(value),unit:u,payload:{...common.coverage,...payload}});
+    };
+    push("spot_price",price,unit,{last_trade_at:observedAt,age_seconds:Math.round(age)});
+    push("spot_bid",Number.isFinite(bid)&&bid>0?bid:null,unit);
+    push("spot_ask",Number.isFinite(ask)&&ask>0?ask:null,unit);
+    push("spot_volume_24h_usd",Number(quote.vv),"USD");
+    push("spot_change_24h_pct",Number(quote.c)*100,"percent");
+    if(Number.isFinite(bid)&&bid>0&&Number.isFinite(ask)&&ask>0&&ask>=bid)
+      push("spot_spread_bps",(ask-bid)/((ask+bid)/2)*10000,"basis_points",{derived_from:"best_bid_and_ask"});
+    matched.push(symbol);
+  }
+  return {assets:assets.length,matched:matched.length,unmatched,matched_symbols:matched,venue:"Crypto.com",max_age_seconds:900};
+}
+
 async function store(rows) {
   const base=process.env.SUPABASE_URL?.replace(/\/$/,"");
   const key=(process.env.SUPABASE_SERVICE_ROLE_KEY||process.env.SB_SECRET);
   if(!base||!key) throw new Error("Supabase is not configured (SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY).");
   for(let i=0;i<rows.length;i+=100) {
-    const r=await fetch(base+"/rest/v1/atlas_observations?on_conflict=source,metric,observed_at",{
+    const r=await fetch(base+"/rest/v1/atlas_observations?on_conflict=asset_id,source,metric,observed_at",{
       method:"POST",headers:{apikey:key,Authorization:"Bearer "+key,"Content-Type":"application/json",Prefer:"resolution=merge-duplicates,return=minimal"},
       body:JSON.stringify(rows.slice(i,i+100)),signal:timeout()
     });
@@ -139,7 +183,7 @@ module.exports=async function handler(req,res) {
   if(req.headers.authorization!=="Bearer "+secret) return res.status(401).json({error:"Unauthorized"});
   if(!process.env.SUPABASE_URL||!(process.env.SUPABASE_SERVICE_ROLE_KEY||process.env.SB_SECRET)) return res.status(503).json({error:"Supabase is not configured"});
   const rows=[],status={};
-  const jobs=[["credit",()=>credit(rows)],["stablecoins",()=>stablecoins(rows)],["akash",()=>akash(rows)],["gpu_prices",()=>gpuPrices(rows)],["sec",()=>sec(rows)]];
+  const jobs=[["credit",()=>credit(rows)],["stablecoins",()=>stablecoins(rows)],["akash",()=>akash(rows)],["gpu_prices",()=>gpuPrices(rows)],["sec",()=>sec(rows)],["crypto_spot",()=>cryptoSpot(rows)]];
   await Promise.all(jobs.map(async ([name,fn])=>{
     try { status[name]=await fn()||"ok"; }
     catch(e) { status[name]={error:String(e.message||e)}; }
