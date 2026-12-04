@@ -18,15 +18,13 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
-      - name: Validate deployment secrets
+      - name: Validate deployment secret
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-          VERCEL_CLI_VERSION: ${{ vars.VERCEL_CLI_VERSION }}
         run: |
           test -n "$VERCEL_TOKEN" || { echo "::error::Add VERCEL_TOKEN as a GitHub Actions repository secret."; exit 1; }
-          test -n "$VERCEL_CLI_VERSION" || { echo "::error::Add VERCEL_CLI_VERSION as a repository variable (pin a reviewed CLI release)."; exit 1; }
       - name: Install pinned Vercel CLI
-        run: npm install --global "vercel@${{ vars.VERCEL_CLI_VERSION }}"
+        run: npm install --global vercel@68.6.0
       - name: Deploy production
         run: vercel deploy --prod --yes --scope tematesmokaw-4732
         env:
