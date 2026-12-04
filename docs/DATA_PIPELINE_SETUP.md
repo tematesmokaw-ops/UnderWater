@@ -22,7 +22,7 @@ The non-secret organization/project IDs are pinned in `.vercel/project.json` and
 3. `CRON_SECRET` is already configured as a sensitive Vercel production environment variable.
 4. Redeploy production after setting variables. The weekly Sunday 06:15 UTC cron will then collect data.
 
-The collector refuses to run until Supabase URL and service-role key exist. The public read endpoint exposes only market observation rows. The service-role key is server-only. Browser users must never receive it.
+Supabase Free currently includes 500 MB database per project, 5 GB egress, and can pause projects after a week of low activity. The 90-day retention policy limits stored history, but does not prevent inactivity pausing or egress limits. The collector refuses to run until Supabase URL and service-role key exist. The public read endpoint exposes only market observation rows. The service-role key is server-only. Browser users must never receive it.
 
 ## Data sources and weekly request budget
 
@@ -34,7 +34,7 @@ The collector refuses to run until Supabase URL and service-role key exist. The 
 | SEC EDGAR Company Facts | Reported CapEx, R&D and revenue for Microsoft, Alphabet, Amazon and Meta | No API key; descriptive User-Agent required | Up to 4 |
 | Vast.ai direct API | GPU offers and hourly spot pricing | API key required | Not integrated |
 
-At most 10 upstream requests per weekly run (plus database writes). No browser polling. The UI reads stored data only when its Live Data tab is opened or refreshed.
+At most 10 upstream requests per weekly run (plus database writes). FRED's formal JSON API requires a key; this initial connector uses the unkeyed graph CSV download route, which is a download interface rather than a versioned API contract. It may change, so monitor failures. No browser polling. The UI reads stored data only when its Live Data tab is opened or refreshed.
 
 Important data limitations:
 - Akash's active/total GPU units are a decentralized-network capacity proxy, not global AI compute utilization.
