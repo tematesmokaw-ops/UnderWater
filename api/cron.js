@@ -19,7 +19,7 @@ function add(rows,source,metric,value,unit,payload={},observedAt=new Date().toIS
 async function credit(rows) {
   const ids=["BAMLH0A0HYM2","BAMLC0A0CM"];
   await Promise.all(ids.map(async id=>{
-    const res=await get(`https://fred.stlouisfed.org/graph/fredgraph.csv?id=${id}`);
+    const since=new Date(Date.now()-90*86400000).toISOString().slice(0,10);\n    const res=await get(`https://fred.stlouisfed.org/graph/fredgraph.csv?id=${id}&cosd=${since}`);
     const all=csvRows(await res.text()).slice(-30);
     for(const [date,value] of all) add(rows,"FRED",id,Number(value),"percentage_points",{date,series_id:id},new Date(date+"T00:00:00Z").toISOString());
   }));
