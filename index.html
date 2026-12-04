@@ -76,7 +76,7 @@
 </div></section>
 <section id="paper" class="view hide"><div class="grid">
 <div class="card s12"><div class="row"><h2>Paper trading simulator</h2><span class="tag warn">SIMULATION ONLY · NO EXCHANGE ORDERS</span></div><p class="muted small">Virtual starting balance: 10,000 USDT. Prices come from Crypto.com public market data. Trades are simulated locally in this browser; fees and slippage are assumptions, not actual execution costs.</p><div class="three"><div><div class="k">Virtual cash</div><div class="metric number" id="paperCash">10,000.00 USDT</div></div><div><div class="k">Portfolio value</div><div class="metric number" id="paperEquity">10,000.00 USDT</div></div><div><div class="k">Unrealized P&L</div><div class="metric number" id="paperUnrealized">0.00 USDT</div></div></div></div>
-<div class="card s5"><h2>Simulated order ticket</h2><div class="field"><label>Instrument</label><select id="paperSymbol"><option>BTC_USDT</option><option>ETH_USDT</option><option>CRO_USDT</option><option>SOL_USDT</option><option>XRP_USDT</option><option>ADA_USDT</option><option>DOGE_USDT</option><option>LINK_USDT</option></select></div><div class="field"><label>Side</label><select id="paperSide"><option value="BUY">Buy</option><option value="SELL">Sell</option></select></div><div class="field"><label>Order notional (USDT)</label><input id="paperNotional" type="number" min="10" step="1" value="250"></div><div class="two"><div class="field"><label>Simulated fee</label><input value="0.10%" disabled></div><div class="field"><label>Simulated slippage</label><input value="0.05%" disabled></div></div><button class="btn" id="paperSubmit">Simulate paper order</button><p class="muted small" id="paperMessage">Waiting for latest Crypto.com price. Minimum simulated notional: 10 USDT.</p></div>
+<div class="card s5"><h2>Simulated order ticket</h2><div class="field"><label>Instrument</label><select id="paperSymbol"><option>BTC_USDT</option><option>ETH_USDT</option><option>CRO_USDT</option><option>SOL_USDT</option><option>XRP_USDT</option><option>ADA_USDT</option><option>DOGE_USDT</option><option>LINK_USDT</option><option>NEAR_USDT</option><option>ALGO_USDT</option></select></div><div class="field"><label>Side</label><select id="paperSide"><option value="BUY">Buy</option><option value="SELL">Sell</option></select></div><div class="field"><label>Order notional (USDT)</label><input id="paperNotional" type="number" min="10" step="1" value="250"></div><div class="two"><div class="field"><label>Simulated fee</label><input value="0.10%" disabled></div><div class="field"><label>Simulated slippage</label><input value="0.05%" disabled></div></div><button class="btn" id="paperSubmit">Simulate paper order</button><p class="muted small" id="paperMessage">Waiting for latest Crypto.com price. Minimum simulated notional: 10 USDT.</p></div>
 <div class="card s7"><div class="row"><h2>Open paper positions</h2><button class="btn secondary" id="paperReset">Reset paper account</button></div><div id="paperPositions" class="stack"><p class="muted">No open positions.</p></div></div>
 <div class="card s12"><h2>Paper trade journal</h2><div id="paperTrades" class="stack"><p class="muted">No simulated trades yet.</p></div></div>
 <div class="card s12"><div class="notice info">Simulation guardrails: local browser storage only; no API credentials; no private keys; no deposits or withdrawals; no live orders. Resetting the paper account permanently clears this browser's simulated journal.</div></div>
@@ -117,7 +117,7 @@ function renderLedger(){const a=read();$('#obsCount').textContent=a.length+' obs
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function safeUrl(s){try{const u=new URL(s);return ['http:','https:'].includes(u.protocol)?u.href:'#'}catch{return '#'}}
 $$('button.tab[data-tab]').forEach(b=>b.onclick=()=>showTab(b.dataset.tab));
-function showTab(id){if(id==='live'||id==='paper')connectCrypto();else disconnectCrypto();if(id==='paper')renderPaper();$$('button.tab[data-tab]').forEach(b=>b.classList.toggle('active',b.dataset.tab===id));$$('.view').forEach(v=>v.classList.toggle('hide',v.id!==id));if(id==='live')refreshLive();}
+function showTab(id){if(id==='live'||id==='paper')connectCrypto();else disconnectCrypto();if(id==='paper'){renderPaper();refreshCryptoRest();}$('button.tab[data-tab]').forEach(b=>b.classList.toggle('active',b.dataset.tab===id));$$('.view').forEach(v=>v.classList.toggle('hide',v.id!==id));if(id==='live')refreshLive();}
 $$('[data-goto]').forEach(b=>b.onclick=()=>showTab(b.dataset.goto));
 $('#drawdown').oninput=()=>{const d=Math.max(0,Math.min(95,Number($('#drawdown').value)||0));const g=d>=100?0:d/(100-d)*100;$('#recovery').textContent=g.toFixed(1)+'%';$('#recoverybar').style.width=Math.min(100,g)+'%'};$('#drawdown').dispatchEvent(new Event('input'));
 function calcROI(){const s=Number($('#savings').value)||0,c=(Number($('#monthlycost').value)||0)+(Number($('#support').value)||0),i=Number($('#impl').value)||0,n=s-c;$('#netbenefit').textContent=new Intl.NumberFormat('en-IE',{style:'currency',currency:'EUR',maximumFractionDigits:0}).format(n);const p=n>0?i/n:Infinity;$('#payback').textContent=Number.isFinite(p)?p.toFixed(1)+' months':'No payback';$('#paybacktag').textContent=Number.isFinite(p)&&p<=3?'Within 90 days · illustrative inputs':'Outside 90 days / not viable · illustrative inputs';$('#paybacktag').className='tag '+(Number.isFinite(p)&&p<=3?'good':'warn')}
@@ -147,7 +147,7 @@ function panelRows(id,items){
  $(id).innerHTML=latest.length?latest.map(x=>'<div class="item"><div class="row"><b>'+esc(x.metric.replaceAll('_',' '))+'</b><span class="tag">'+esc(x.source)+'</span></div><div class="metric number">'+fmt(x.value,x.unit)+'</div><p class="small muted">'+esc(x.delta)+' · '+esc(x.observed_at)+' · '+esc(x.payload?.date||x.payload?.period||x.payload?.chain||x.payload?.updated_at||'latest')+(x.payload?.fresh===false?' · STALE':'')+'</p></div>').join(''):'<p class="muted">No observations stored yet.</p>';
 }
 let cryptoQuotes={},marketSocket=null,marketWanted=false,marketRetry=null;
-const cryptoWatchlist=['BTC_USDT','ETH_USDT','CRO_USDT','SOL_USDT','XRP_USDT','ADA_USDT','DOGE_USDT','LINK_USDT'];
+const cryptoWatchlist=['BTC_USDT','ETH_USDT','CRO_USDT','SOL_USDT','XRP_USDT','ADA_USDT','DOGE_USDT','LINK_USDT','NEAR_USDT','ALGO_USDT'];
 function renderCryptoTable(){
  const rows=$('#cryptoTickerRows');if(!rows)return;
  const data=Object.values(cryptoQuotes).sort((a,b)=>cryptoWatchlist.indexOf(a.instrument)-cryptoWatchlist.indexOf(b.instrument));
@@ -155,6 +155,26 @@ function renderCryptoTable(){
   const pct=x.change_24h_pct,age=Math.max(0,Math.round((Date.now()-Date.parse(x.observed_at))/1000));
   return '<tr><td><b>'+esc(x.instrument)+'</b></td><td class="number">'+fmt(x.price,'USDT')+'</td><td class="number" style="color:'+(pct>=0?'var(--green)':'var(--red)')+'">'+(pct===null?'—':(pct>=0?'+':'')+pct.toFixed(2)+'%')+'</td><td class="number">'+fmt(x.high_24h,'')+' / '+fmt(x.low_24h,'')+'</td><td class="number">'+fmt(x.bid,'')+' / '+fmt(x.ask,'')+'</td><td class="number">'+fmt(x.volume_24h_usd,'USD')+'</td><td>'+age+'s</td></tr>';
  }).join(''):'<tr><td colspan="7" class="muted">Waiting for Crypto.com ticker updates…</td></tr>';
+}
+async function refreshCryptoRest(){
+ try{
+  const r=await fetch('/api/crypto-quotes?symbols='+encodeURIComponent(cryptoWatchlist.join(',')),{headers:{Accept:'application/json'},cache:'no-store'});
+  const j=await r.json();
+  if(!r.ok||!j.ok)throw new Error(j.error||'Public quote service unavailable');
+  for(const x of (j.data||[])){
+   if(!x.instrument||!x.observed_at)continue;
+   const prior=cryptoQuotes[x.instrument],incoming=Date.parse(x.observed_at),existing=prior?Date.parse(prior.observed_at):0;
+   if(!prior||incoming>existing)cryptoQuotes[x.instrument]=x;
+  }
+  renderCryptoTable();renderPaper();
+  const status=$('#cryptoStatus');
+  if(status)status.textContent='Crypto.com public REST snapshot · '+j.fresh_count+'/'+j.count+' fresh quotes · retrieved '+j.retrieved_at;
+  return true;
+ }catch(e){
+  const status=$('#cryptoStatus');
+  if(status)status.textContent='REST quote refresh unavailable: '+e.message+' · WebSocket fallback remains active.';
+  return false;
+ }
 }
 function connectCrypto(){
  marketWanted=true;
@@ -214,10 +234,11 @@ function renderPaper(){
  $('#paperPositions').innerHTML=positions.length?positions.map(([sym,pos])=>{const q=cryptoQuotes[sym],price=q?.price, value=Number.isFinite(price)?pos.qty*price:null,pnl=value===null?null:value-pos.cost_basis;return '<div class="item"><div class="row"><b>'+esc(sym)+'</b><span class="tag">'+pos.qty.toFixed(8)+' units</span></div><p>Average cost '+pos.avg_cost.toFixed(6)+' USDT · Mark '+(price===undefined?'quote pending':price.toFixed(6)+' USDT')+'</p><p class="small">Market value '+(value===null?'—':value.toFixed(2)+' USDT')+' · Unrealized '+(pnl===null?'—':(pnl>=0?'+':'')+pnl.toFixed(2)+' USDT')+'</p></div>';}).join(''):'<p class="muted">No open positions.</p>';
  $('#paperTrades').innerHTML=p.trades.length?p.trades.slice(0,30).map(t=>'<div class="item"><div class="row"><b>'+esc(t.side)+' '+esc(t.instrument)+'</b><span class="tag">'+esc(t.time)+'</span></div><p>'+t.qty.toFixed(8)+' units · fill '+t.fill.toFixed(6)+' USDT · notional '+t.notional.toFixed(2)+' USDT · fee '+t.fee.toFixed(4)+' USDT</p><p class="small muted">'+esc(t.note)+'</p></div>').join(''):'<p class="muted">No simulated trades yet.</p>';
 }
-$('#paperSubmit').onclick=()=>{
+$('#paperSubmit').onclick=async()=>{
+ await refreshCryptoRest();
  const sym=$('#paperSymbol').value,side=$('#paperSide').value,notional=Number($('#paperNotional').value),q=cryptoQuotes[sym],msg=$('#paperMessage');
  const quoteAgeMs=q?Date.now()-Date.parse(q.observed_at):Infinity;
- if(!q||!Number.isFinite(q.price)||q.price<=0||!Number.isFinite(quoteAgeMs)||quoteAgeMs<0||quoteAgeMs>120000){msg.textContent='Order blocked: no valid, fresh market quote (maximum age 120 seconds). Refresh Crypto.com quotes.';return;}
+ if(!q||!Number.isFinite(q.price)||q.price<=0||!Number.isFinite(quoteAgeMs)||quoteAgeMs<0||quoteAgeMs>120000){msg.textContent='Order blocked: no valid, fresh quote (maximum age 120 seconds). Current quote age: '+(Number.isFinite(quoteAgeMs)?Math.round(quoteAgeMs/1000)+' seconds':'unavailable')+'. Check the Crypto.com market feed and pair availability.';return;}
  if(!Number.isFinite(notional)||notional<10){msg.textContent='Enter a notional of at least 10 USDT.';return;}
  const p=paperRead(),pos=p.positions[sym]||{qty:0,cost_basis:0,avg_cost:0},baseFill=side==='BUY'?(q.ask??q.price):(q.bid??q.price);
  if(!Number.isFinite(baseFill)||baseFill<=0){msg.textContent='Order blocked: executable bid/ask is unavailable.';return;}
