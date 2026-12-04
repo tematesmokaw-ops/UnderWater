@@ -1,6 +1,6 @@
 // Read-only public spot quotes for the ATLAS paper simulator.
 // No exchange credentials, account access, signing, or order endpoints.
-const timeout=AbortSignal.timeout(8000);
+const timeout=()=>AbortSignal.timeout(6000);
 const MAX_AGE_MS=120000;
 module.exports=async function handler(req,res) {
   if(req.method!=="GET") return res.status(405).json({error:"Method not allowed"});
