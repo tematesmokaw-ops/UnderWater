@@ -80,16 +80,18 @@ async function getLiveMarketObservations(assets) {
     if(!q){unavailable.push(symbol);continue;}
     const t=Number(q.t),age=t>0?now-t:Infinity;
     if(!Number.isFinite(age)||age< -30000||age>900000){unavailable.push(symbol);continue;}
+    const price=q.a===null||q.a===undefined?null:Number(q.a);
+    if(!Number.isFinite(price)||price<=0){unavailable.push(symbol);continue;}
     const observed_at=new Date(t).toISOString(),unit=q.i.endsWith("_USDT")?"USDT":"USD";
     const add=(metric,value,u,derived=false)=>{
       if(value===null||value===undefined||!Number.isFinite(Number(value)))return;
       out.push({asset_id:asset.asset_id,source:"Crypto.com",metric,observed_at,value:Number(value),unit:u,
         quality_grade:"medium",stale_after_seconds:900,is_derived:derived});
     };
-    add("spot_price",Number(q.a),unit);
-    add("spot_bid",Number(q.b),unit);
-    add("spot_ask",Number(q.k),unit);
-    add("spot_volume_24h_usd",Number(q.vv),"USD");
+    add("spot_price",price,unit);
+    add("spot_bid",q.b===null||q.b===undefined?null:Number(q.b),unit);
+    add("spot_ask",q.k===null||q.k===undefined?null:Number(q.k),unit);
+    add("spot_volume_24h_usd",q.vv===null||q.vv===undefined?null:Number(q.vv),"USD");
     if(Number.isFinite(Number(q.b))&&Number(q.b)>0&&Number.isFinite(Number(q.k))&&Number(q.k)>0)
       add("spot_spread_bps",(Number(q.k)-Number(q.b))/((Number(q.k)+Number(q.b))/2)*10000,"basis_points",true);
   }
