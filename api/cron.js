@@ -3,7 +3,7 @@ const CIKS = [
   ["Amazon","0001018724"],["Meta","0001326801"]
 ];
 const UA = process.env.SEC_USER_AGENT;
-const timeout = (ms=12000) => AbortSignal.timeout(ms);
+const timeout = (ms=8000) => AbortSignal.timeout(ms);
 async function get(url, headers={}) {
   const r = await fetch(url,{headers,signal:timeout()});
   if(!r.ok) throw new Error(`HTTP ${r.status} from ${new URL(url).hostname}`);
@@ -18,11 +18,11 @@ function add(rows,source,metric,value,unit,payload={},observedAt=new Date().toIS
 }
 async function credit(rows) {
   const ids=["BAMLH0A0HYM2","BAMLC0A0CM"];
-  for(const id of ids) {
+  await Promise.all(ids.map(async id=>{
     const res=await get(`https://fred.stlouisfed.org/graph/fredgraph.csv?id=${id}`);
     const all=csvRows(await res.text()).slice(-30);
     for(const [date,value] of all) add(rows,"FRED",id,Number(value),"percentage_points",{date,series_id:id});
-  }
+  }));
 }
 async function stablecoins(rows) {
   const [hist,chains]=await Promise.all([
@@ -74,15 +74,15 @@ function extractFact(facts,tags) {
 }
 async function sec(rows) {
   if(!UA) return {skipped:"SEC_USER_AGENT is not configured; SEC asks automated clients to identify themselves."};
-  for(const [name,cik] of CIKS) {
-    const facts=await get(`https://data.sec.gov/api/xbrl/companyfacts/CIK${cik}.json`,{"User-Agent":UA,"Accept-Encoding":"gzip, deflate","Host":"data.sec.gov"}).then(r=>r.json());
+  await Promise.all(CIKS.map(async ([name,cik])=>{
+    const facts=await get(`https://data.sec.gov/api/xbrl/companyfacts/CIK${cik}.json`,{"User-Agent":UA,"Accept-Encoding":"gzip, deflate"}).then(r=>r.json());
     const capex=extractFact(facts,["PaymentsToAcquirePropertyPlantAndEquipment","PaymentsToAcquireProductiveAssets"]);
     const rnd=extractFact(facts,["ResearchAndDevelopmentExpense"]);
     const revenue=extractFact(facts,["RevenueFromContractWithCustomerExcludingAssessedTax","Revenues"]);
     for(const [metric,x] of [["capex_cash",capex],["research_and_development",rnd],["revenue",revenue]]) {
       if(x) add(rows,"SEC",metric,x.value,x.unit,{company:name,cik,period:x.period,filed:x.filed,form:x.form,tag:x.tag});
     }
-  }
+  }));
   return {companies:CIKS.length};
 }
 async function store(rows) {
@@ -105,10 +105,10 @@ module.exports=async function handler(req,res) {
   if(!process.env.SUPABASE_URL||!process.env.SUPABASE_SERVICE_ROLE_KEY) return res.status(503).json({error:"Supabase is not configured"});
   const rows=[],status={};
   const jobs=[["credit",()=>credit(rows)],["stablecoins",()=>stablecoins(rows)],["akash",()=>akash(rows)],["sec",()=>sec(rows)]];
-  for(const [name,fn] of jobs) {
+  await Promise.all(jobs.map(async ([name,fn])=>{
     try { status[name]=await fn()||"ok"; }
     catch(e) { status[name]={error:String(e.message||e)}; }
-  }
+  }));
   if(!rows.length) return res.status(502).json({ok:false,status,stored:0});
   try { await store(rows); }
   catch(e) { return res.status(502).json({ok:false,status,stored:0,error:e.message}); }
