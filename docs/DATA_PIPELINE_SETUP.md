@@ -1,0 +1,61 @@
+# ATLAS deployment and data-connector setup
+
+## GitHub → Vercel automatic deployments
+
+The Vercel project is on a Hobby team and the source repository is owned by a GitHub organization. Vercel's direct Git integration does not support connecting Hobby projects to organization-owned repositories. This repository therefore uses GitHub Actions + the Vercel CLI.
+
+In GitHub → Settings → Secrets and variables → Actions:
+
+1. Add repository secret `VERCEL_TOKEN` from Vercel Account Settings → Tokens. Use the least-privileged token scope available.
+2. Add repository variable `VERCEL_CLI_VERSION` with an exact reviewed Vercel CLI version (for example, the version your maintainer has tested).
+3. Push to `main` or run the workflow manually. It deploys to the existing Vercel project.
+
+The non-secret organization/project IDs are pinned in `.vercel/project.json` and the workflow. Do not commit the Vercel token.
+
+## Supabase setup
+
+1. Create/connect a Supabase project and run `supabase/migrations/202612040001_atlas_observations.sql` in the SQL Editor.
+2. In Vercel Project → Settings → Environment Variables, add these to **Production**:
+   - `SUPABASE_URL`: project URL
+   - `SUPABASE_SERVICE_ROLE_KEY`: service-role secret (never expose to browser)
+   - `SEC_USER_AGENT`: descriptive ATLAS application name and a monitored contact email, per SEC automated-access guidance
+3. `CRON_SECRET` is already configured as a sensitive Vercel production environment variable.
+4. Redeploy production after setting variables. The weekly Sunday 06:15 UTC cron will then collect data.
+
+The collector refuses to run until Supabase URL and service-role key exist. The public read endpoint exposes only market observation rows. The service-role key is server-only. Browser users must never receive it.
+
+## Data sources and weekly request budget
+
+| Source | Data | Authentication | Scheduled request budget |
+|---|---|---:|---:|
+| FRED public graph CSV | US high-yield and broad corporate option-adjusted spreads | No API key for graph CSV downloads | 2 |
+| DefiLlama free API | Total stablecoin supply history and chain distribution | No API key | 2 |
+| Akash Console API | Public provider inventory, GPU capacity and active/available capacity | No API key | 1 |
+| SEC EDGAR Company Facts | Reported CapEx, R&D and revenue for Microsoft, Alphabet, Amazon and Meta | No API key; descriptive User-Agent required | Up to 4 |
+| Vast.ai | GPU offers and hourly spot pricing | API key required | Not called unless separately configured |
+
+At most 9 upstream requests per weekly run (plus database writes). No browser polling. The UI reads stored data only when its Live Data tab is opened or refreshed.
+
+Important data limitations:
+- Akash's active/total GPU units are a decentralized-network capacity proxy, not global AI compute utilization.
+- Akash's public inventory endpoint does not supply a comparable global H100/H200 spot price. Vast.ai's API requires an account key; do not infer price from capacity.
+- SEC XBRL values are reported filing facts. Cash-flow values may be year-to-date or annual; compare matching periods and tags before calculating growth.
+- FRED spread series are macro credit indicators, not direct measures of software budgets.
+- Stablecoin circulating supply and chain distribution are not the same as exchange net flows or spot-market buying pressure.
+
+## Retention and spend controls
+
+- Database table: `public.atlas_observations`.
+- Cleanup: daily deletion of observations older than 90 days using Supabase `pg_cron`.
+- Unique key prevents duplicate source/metric/timestamp rows.
+- RLS is enabled; access is revoked from anon/authenticated roles and the service role is used only server-side.
+- No per-minute or per-page API polling; one weekly collection.
+- Supabase Free has project/database and egress quotas; monitor project usage. 90-day retention limits historical storage, but not monthly egress or API quotas.
+
+## Wallet and execution separation
+
+No wallet is connected by this deployment. Keep two independent custody domains:
+- Operations wallet: fund only explicitly budgeted API/service subscriptions; no trading permissions.
+- Trading wallet: isolated signing boundary, no API subscription spending, no LLM-visible private keys, and no autonomous unrestricted order signing.
+
+Live execution must remain disabled until a separately reviewed signer, allowlisted contracts/venues, per-order and daily limits, kill switch, audit log, and transaction-by-transaction approval process are in place.
