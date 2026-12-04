@@ -49,3 +49,8 @@ These links are candidate sources. Verify terms, rate limits, coverage, licensin
 ## Safety boundary
 
 ATLAS is a research and paper-analysis interface. It has no wallet access, private-key handling, broker connection, live order routing or autonomous portfolio execution. Human review is required for any future production change.
+
+
+## Live data pipeline
+
+The repository now includes a weekly, budget-limited ingestion function, a read-only observations endpoint, a Supabase migration with 90-day retention, and a GitHub Actions → Vercel deployment workflow. Setup steps and API limitations are documented in [docs/DATA_PIPELINE_SETUP.md](docs/DATA_PIPELINE_SETUP.md). Live ingestion remains inactive until Supabase credentials and the SEC User-Agent are configured in Vercel.
