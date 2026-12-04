@@ -105,5 +105,41 @@ $('#ledger').onclick=e=>{const b=e.target.closest('[data-del]');if(!b)return;con
 $('#clear').onclick=()=>{if(confirm('Delete all locally saved ATLAS observations in this browser?')){write([]);renderLedger()}};
 $('#export').onclick=()=>{const a=read();if(!a.length)return alert('No observations to export.');const cols=['name','domain','value','unit','grade','source','date','notes','created'];const q=v=>'"'+String(v??'').replace(/"/g,'""')+'"';const csv=[cols.join(','),...a.map(x=>cols.map(k=>q(x[k])).join(','))].join('\n');const blob=new Blob([csv],{type:'text/csv'}),u=URL.createObjectURL(blob),link=document.createElement('a');link.href=u;link.download='atlas-evidence-ledger.csv';link.click();URL.revokeObjectURL(u)};
 $('#regimeSave').onclick=()=>{const x={date:new Date().toISOString(),hy:$('#hy').value,capex:$('#capex').value,gpu:$('#gpu').value,util:$('#util').value};localStorage.setItem('atlas_regime_snapshot',JSON.stringify(x));$('#regimeStatus').textContent='Snapshot saved locally at '+x.date+'. Add source evidence in the ledger before relying on it.'};
+
+function fmt(v,unit){const n=Number(v);if(!Number.isFinite(n))return esc(v??'—');const compact=unit==='USD';return new Intl.NumberFormat('en-US',{maximumFractionDigits:2,...(compact?{notation:'compact'}:{})}).format(n)+(unit?' '+esc(unit):'')}
+function panelRows(id,items){
+ const grouped=new Map();
+ for(const x of items){if(!grouped.has(x.metric))grouped.set(x.metric,[]);grouped.get(x.metric).push(x)}
+ const latest=[...grouped.entries()].map(([metric,list])=>{
+  list.sort((a,b)=>Date.parse(a.observed_at)-Date.parse(b.observed_at));
+  const x=list[list.length-1],t=Date.parse(x.observed_at),prev=list.filter(y=>Date.parse(y.observed_at)<=t-6*86400000).pop();
+  let delta='7d baseline pending';
+  if(prev){const d=Number(x.value)-Number(prev.value),pct=Number(prev.value)!==0?d/Math.abs(Number(prev.value))*100:null;delta=(d>=0?'+':'')+fmt(d,x.unit)+(pct===null?'':' ('+(pct>=0?'+':'')+pct.toFixed(1)+'%)')+' / 7d';}
+  return {...x,metric,delta};
+ }).sort((a,b)=>Date.parse(b.observed_at)-Date.parse(a.observed_at)).slice(0,18);
+ $(id).innerHTML=latest.length?latest.map(x=>'<div class="item"><div class="row"><b>'+esc(x.metric.replaceAll('_',' '))+'</b><span class="tag">'+esc(x.source)+'</span></div><div class="metric number">'+fmt(x.value,x.unit)+'</div><p class="small muted">'+esc(x.delta)+' · '+esc(x.observed_at)+' · '+esc(x.payload?.date||x.payload?.period||x.payload?.chain||x.payload?.updated_at||'latest')+(x.payload?.fresh===false?' · STALE':'')+'</p></div>').join(''):'<p class="muted">No observations stored yet.</p>';
+}
+async function refreshLive(){
+ const status=$('#liveStatus');status.textContent='Fetching latest stored observations…';
+ try{
+  const r=await fetch('/api/market',{headers:{Accept:'application/json'}});
+  const j=await r.json();
+  if(!r.ok||!j.configured){
+   status.textContent='Database not connected: '+(j.error||'configure Supabase environment variables');
+   ['#creditLive','#stableLive','#computeLive','#capexLive','#collectorStatus'].forEach(s=>$(s).innerHTML='<p class="muted">Awaiting Supabase configuration and first weekly collection.</p>');
+   return;
+  }
+  const d=j.data||[],group=fn=>d.filter(fn);
+  panelRows('#creditLive',group(x=>x.source==='FRED'));
+  panelRows('#stableLive',group(x=>x.source==='DefiLlama'));
+  panelRows('#computeLive',group(x=>x.source==='Akash'||x.source==='UnitedCompute'));
+  panelRows('#capexLive',group(x=>x.source==='SEC'));
+  const latest=d[0]?.observed_at||'unknown';
+  status.textContent=j.count+' stored observations · latest record '+latest;
+  $('#collectorStatus').innerHTML='<div class="item"><b>Database connection</b><p>Connected · '+j.count+' observations returned</p></div><div class="item"><b>Retention</b><p>90-day cleanup configured in Supabase</p></div><div class="item"><b>Latest data timestamp</b><p>'+esc(latest)+'</p></div>';
+ }catch(e){status.textContent='Live endpoint unavailable: '+e.message;}
+}
+$('#refreshLive').onclick=refreshLive;
+
 renderLedger();
 </script></body></html>
