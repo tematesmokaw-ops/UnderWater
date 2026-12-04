@@ -1,0 +1,26 @@
+-- ATLAS market intelligence store: 90-day rolling retention
+create table if not exists public.atlas_observations (
+  id bigint generated always as identity primary key,
+  source text not null,
+  metric text not null,
+  observed_at timestamptz not null,
+  value double precision not null,
+  unit text not null default '',
+  payload jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now(),
+  constraint atlas_observations_source_metric_time_key unique(source,metric,observed_at)
+);
+create index if not exists atlas_observations_time_idx on public.atlas_observations(observed_at desc);
+create index if not exists atlas_observations_metric_time_idx on public.atlas_observations(metric,observed_at desc);
+alter table public.atlas_observations enable row level security;
+revoke all on public.atlas_observations from anon, authenticated;
+grant select,insert,update,delete on public.atlas_observations to service_role;
+grant usage,select on sequence public.atlas_observations_id_seq to service_role;
+
+-- Supabase scheduled cleanup. Requires pg_cron enabled in the project.
+create extension if not exists pg_cron;
+select cron.schedule(
+  'atlas-retention-90d',
+  '15 4 * * *',
+  $$delete from public.atlas_observations where observed_at < now() - interval '90 days'$$
+);
