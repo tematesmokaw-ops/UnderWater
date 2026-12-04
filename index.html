@@ -199,7 +199,7 @@ $('#paperSubmit').onclick=()=>{
  const quoteAgeMs=q?Date.now()-Date.parse(q.observed_at):Infinity;
  if(!q||!Number.isFinite(q.price)||q.price<=0||!Number.isFinite(quoteAgeMs)||quoteAgeMs<0||quoteAgeMs>120000){msg.textContent='Order blocked: no valid, fresh market quote (maximum age 120 seconds). Refresh Crypto.com quotes.';return;}
  if(!Number.isFinite(notional)||notional<10){msg.textContent='Enter a notional of at least 10 USDT.';return;}
- const p=paperRead(),pos=p.positions[sym]||{qty:0,cost_basis:0,avg_cost:0},fill=q.price*(side==='BUY'?1+PAPER_SLIP:1-PAPER_SLIP);
+ const p=paperRead(),pos=p.positions[sym]||{qty:0,cost_basis:0,avg_cost:0},baseFill=side==='BUY'?(q.ask??q.price):(q.bid??q.price);\n if(!Number.isFinite(baseFill)||baseFill<=0){msg.textContent='Order blocked: executable bid/ask is unavailable.';return;}\n if(Number.isFinite(q.bid)&&Number.isFinite(q.ask)&&q.bid>0&&q.ask>0){const spreadBps=(q.ask-q.bid)/((q.ask+q.bid)/2)*10000;if(spreadBps>100){msg.textContent='Order blocked: quoted spread exceeds 100 basis points.';return;}}\n const fill=baseFill*(side==='BUY'?1+PAPER_SLIP:1-PAPER_SLIP);
  if(side==='BUY'){
   const fee=notional*PAPER_FEE,total=notional+fee,qty=notional/fill;
   if(total>p.cash){msg.textContent='Order blocked: insufficient virtual cash.';return;}
