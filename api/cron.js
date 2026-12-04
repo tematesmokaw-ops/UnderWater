@@ -176,20 +176,45 @@ async function store(rows) {
     if(!r.ok) throw new Error("Supabase insert failed: HTTP "+r.status+" "+(await r.text()).slice(0,300));
   }
 }
+async function recordProviderRuns(status,rows,startedAt) {
+  const base=process.env.SUPABASE_URL?.replace(/\/$/,"");
+  const key=(process.env.SUPABASE_SERVICE_ROLE_KEY||process.env.SB_SECRET);
+  const providers={credit:["FRED",2],stablecoins:["DefiLlama",2],akash:["Akash",1],gpu_prices:["UnitedCompute",1],sec:["SEC",CIKS.length],crypto_spot:["Crypto.com",2]};
+  const finishedAt=new Date().toISOString();
+  const records=Object.entries(providers).map(([job,[provider,requests]])=>{
+    const result=status[job];
+    const error=result?.error||null;
+    const skipped=Boolean(result?.skipped);
+    const state=error?(String(error).includes("429")?"rate_limited":"failed"):(skipped?"skipped":"success");
+    return {provider,job_name:job,started_at:startedAt,finished_at:finishedAt,status:state,
+      requests_made:requests,rows_written:rows.filter(x=>x.source===provider).length,
+      http_429_count:state==="rate_limited"?1:0,retry_count:0,error_summary:error,
+      metadata:{result:result||null}};
+  });
+  const r=await fetch(base+"/rest/v1/atlas_provider_runs",{method:"POST",
+    headers:{apikey:key,Authorization:"Bearer "+key,"Content-Type":"application/json",Prefer:"return=minimal"},
+    body:JSON.stringify(records),signal:timeout()});
+  if(!r.ok) throw new Error("Provider run log failed: HTTP "+r.status+" "+(await r.text()).slice(0,200));
+  return records.length;
+}
+
 module.exports=async function handler(req,res) {
   if(req.method!=="GET"&&req.method!=="POST") return res.status(405).json({error:"Method not allowed"});
   const secret=process.env.CRON_SECRET;
   if(!secret) return res.status(503).json({error:"CRON_SECRET is not configured"});
   if(req.headers.authorization!=="Bearer "+secret) return res.status(401).json({error:"Unauthorized"});
   if(!process.env.SUPABASE_URL||!(process.env.SUPABASE_SERVICE_ROLE_KEY||process.env.SB_SECRET)) return res.status(503).json({error:"Supabase is not configured"});
-  const rows=[],status={};
+  const rows=[],status={},startedAt=new Date().toISOString();
   const jobs=[["credit",()=>credit(rows)],["stablecoins",()=>stablecoins(rows)],["akash",()=>akash(rows)],["gpu_prices",()=>gpuPrices(rows)],["sec",()=>sec(rows)],["crypto_spot",()=>cryptoSpot(rows)]];
   await Promise.all(jobs.map(async ([name,fn])=>{
     try { status[name]=await fn()||"ok"; }
     catch(e) { status[name]={error:String(e.message||e)}; }
   }));
-  if(!rows.length) return res.status(502).json({ok:false,status,stored:0});
+  if(!rows.length) { try { await recordProviderRuns(status,rows,startedAt); } catch(e) {} return res.status(502).json({ok:false,status,stored:0}); }
   try { await store(rows); }
   catch(e) { return res.status(502).json({ok:false,status,stored:0,error:e.message}); }
-  return res.status(200).json({ok:true,stored:rows.length,status,retention_days:90,api_calls_budget:"2 FRED + 2 DefiLlama + 1 Akash + 1 United Compute + up to 4 SEC requests per weekly run"});
+  let providerRunsLogged=0,providerRunLogError=null;
+  try { providerRunsLogged=await recordProviderRuns(status,rows,startedAt); }
+  catch(e) { providerRunLogError=e.message; }
+  return res.status(200).json({ok:true,stored:rows.length,status,provider_runs_logged:providerRunsLogged,provider_run_log_error:providerRunLogError,retention_days:90,api_calls_budget:"2 FRED + 2 DefiLlama + 1 Akash + 1 United Compute + up to 4 SEC + 2 Crypto.com requests per daily run"});
 };
