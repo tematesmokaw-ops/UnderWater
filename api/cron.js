@@ -117,7 +117,8 @@ async function gpuPrices(rows) {
   }
   return {offers:offers.length,price_groups:groups.size,updated_at:data.updated_at||null};
 }
-\nasync function store(rows) {
+
+async function store(rows) {
   const base=process.env.SUPABASE_URL?.replace(/\/$/,"");
   const key=process.env.SUPABASE_SERVICE_ROLE_KEY;
   if(!base||!key) throw new Error("Supabase is not configured (SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY).");
