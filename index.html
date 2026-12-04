@@ -97,7 +97,7 @@ function renderLedger(){const a=read();$('#obsCount').textContent=a.length+' obs
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function safeUrl(s){try{const u=new URL(s);return ['http:','https:'].includes(u.protocol)?u.href:'#'}catch{return '#'}}
 $$('.tab').forEach(b=>b.onclick=()=>showTab(b.dataset.tab));
-function showTab(id){if(id==='paper')renderPaper();$('.tab').forEach(b=>b.classList.toggle('active',b.dataset.tab===id));$('.view').forEach(v=>v.classList.toggle('hide',v.id!==id));if(id==='live')refreshLive();}
+function showTab(id){if(id==='live'||id==='paper')connectCrypto();else disconnectCrypto();if(id==='paper')renderPaper();$('.tab').forEach(b=>b.classList.toggle('active',b.dataset.tab===id));$('.view').forEach(v=>v.classList.toggle('hide',v.id!==id));if(id==='live')refreshLive();}
 $$('[data-goto]').forEach(b=>b.onclick=()=>showTab(b.dataset.goto));
 $('#drawdown').oninput=()=>{const d=Math.max(0,Math.min(95,Number($('#drawdown').value)||0));const g=d>=100?0:d/(100-d)*100;$('#recovery').textContent=g.toFixed(1)+'%';$('#recoverybar').style.width=Math.min(100,g)+'%'};$('#drawdown').dispatchEvent(new Event('input'));
 function calcROI(){const s=Number($('#savings').value)||0,c=(Number($('#monthlycost').value)||0)+(Number($('#support').value)||0),i=Number($('#impl').value)||0,n=s-c;$('#netbenefit').textContent=new Intl.NumberFormat('en-IE',{style:'currency',currency:'EUR',maximumFractionDigits:0}).format(n);const p=n>0?i/n:Infinity;$('#payback').textContent=Number.isFinite(p)?p.toFixed(1)+' months':'No payback';$('#paybacktag').textContent=Number.isFinite(p)&&p<=3?'Within 90 days · illustrative inputs':'Outside 90 days / not viable · illustrative inputs';$('#paybacktag').className='tag '+(Number.isFinite(p)&&p<=3?'good':'warn')}
@@ -126,25 +126,61 @@ function panelRows(id,items){
  }).sort((a,b)=>Date.parse(b.observed_at)-Date.parse(a.observed_at)).slice(0,18);
  $(id).innerHTML=latest.length?latest.map(x=>'<div class="item"><div class="row"><b>'+esc(x.metric.replaceAll('_',' '))+'</b><span class="tag">'+esc(x.source)+'</span></div><div class="metric number">'+fmt(x.value,x.unit)+'</div><p class="small muted">'+esc(x.delta)+' · '+esc(x.observed_at)+' · '+esc(x.payload?.date||x.payload?.period||x.payload?.chain||x.payload?.updated_at||'latest')+(x.payload?.fresh===false?' · STALE':'')+'</p></div>').join(''):'<p class="muted">No observations stored yet.</p>';
 }
-let cryptoQuotes={};
-async function refreshCrypto(){
- const status=$('#cryptoStatus'),rows=$('#cryptoTickerRows');
- if(!status||!rows)return;
- status.textContent='Fetching Crypto.com public spot quotes…';
- try{
-  const r=await fetch('/api/crypto',{headers:{Accept:'application/json'}});
-  const j=await r.json();
-  if(!r.ok||!j.ok)throw new Error(j.error||'Market feed unavailable');
-  cryptoQuotes={};for(const x of (j.data||[]))cryptoQuotes[x.instrument]=x;
-  rows.innerHTML=(j.data||[]).map(x=>{
-   const pct=x.change_24h_pct,age=x.age_seconds;
-   return '<tr><td><b>'+esc(x.instrument)+'</b></td><td class="number">'+fmt(x.price,'USDT')+'</td><td class="number" style="color:'+(pct>=0?'var(--green)':'var(--red)')+'">'+(pct===null?'—':(pct>=0?'+':'')+pct.toFixed(2)+'%')+'</td><td class="number">'+fmt(x.high_24h,'')+' / '+fmt(x.low_24h,'')+'</td><td class="number">'+fmt(x.bid,'')+' / '+fmt(x.ask,'')+'</td><td class="number">'+fmt(x.volume_24h_usd,'USD')+'</td><td>'+(age===null?'—':age+'s')+'</td></tr>';
-  }).join('')||'<tr><td colspan="7">No watchlist instruments returned by exchange.</td></tr>';
-  status.textContent='Crypto.com public REST · '+j.count+' instruments · server '+j.server_time+' · read-only; short cache enabled.';
-  renderPaper();
- }catch(e){status.textContent='Crypto.com feed unavailable: '+e.message;rows.innerHTML='<tr><td colspan="7" class="muted">No current quote. Paper orders are disabled until a fresh price is available.</td></tr>';}
+let cryptoQuotes={},marketSocket=null,marketWanted=false,marketRetry=null;
+const cryptoWatchlist=['BTC_USDT','ETH_USDT','CRO_USDT','SOL_USDT','XRP_USDT','ADA_USDT','DOGE_USDT','LINK_USDT'];
+function renderCryptoTable(){
+ const rows=$('#cryptoTickerRows');if(!rows)return;
+ const data=Object.values(cryptoQuotes).sort((a,b)=>cryptoWatchlist.indexOf(a.instrument)-cryptoWatchlist.indexOf(b.instrument));
+ rows.innerHTML=data.length?data.map(x=>{
+  const pct=x.change_24h_pct,age=Math.max(0,Math.round((Date.now()-Date.parse(x.observed_at))/1000));
+  return '<tr><td><b>'+esc(x.instrument)+'</b></td><td class="number">'+fmt(x.price,'USDT')+'</td><td class="number" style="color:'+(pct>=0?'var(--green)':'var(--red)')+'">'+(pct===null?'—':(pct>=0?'+':'')+pct.toFixed(2)+'%')+'</td><td class="number">'+fmt(x.high_24h,'')+' / '+fmt(x.low_24h,'')+'</td><td class="number">'+fmt(x.bid,'')+' / '+fmt(x.ask,'')+'</td><td class="number">'+fmt(x.volume_24h_usd,'USD')+'</td><td>'+age+'s</td></tr>';
+ }).join(''):'<tr><td colspan="7" class="muted">Waiting for Crypto.com ticker updates…</td></tr>';
 }
-$('#refreshCrypto').onclick=refreshCrypto;
+function connectCrypto(){
+ marketWanted=true;
+ if(marketSocket&&(marketSocket.readyState===WebSocket.OPEN||marketSocket.readyState===WebSocket.CONNECTING))return;
+ if(marketRetry){clearTimeout(marketRetry);marketRetry=null;}
+ const status=$('#cryptoStatus');if(status)status.textContent='Connecting to Crypto.com public market WebSocket…';
+ try{marketSocket=new WebSocket('wss://stream.crypto.com/exchange/v1/market');}
+ catch(e){if(status)status.textContent='WebSocket unavailable in this browser: '+e.message;return;}
+ marketSocket.onopen=()=>{
+  if(status)status.textContent='Connected. Subscribing to the public ticker watchlist…';
+  // Crypto.com recommends a one-second delay after connection before the first request.
+  setTimeout(()=>{
+   if(!marketWanted||!marketSocket||marketSocket.readyState!==WebSocket.OPEN)return;
+   marketSocket.send(JSON.stringify({id:1,method:'subscribe',nonce:String(Date.now()),params:{channels:cryptoWatchlist.map(x=>'ticker.'+x)}}));
+  },1000);
+ };
+ marketSocket.onmessage=event=>{
+  let msg;try{msg=JSON.parse(event.data)}catch{return;}
+  if(msg.method==='public/heartbeat'){try{marketSocket.send(JSON.stringify({id:msg.id,method:'public/respond-heartbeat'}))}catch{}return;}
+  if(msg.id===1&&Number(msg.code)===0&&status)status.textContent='Crypto.com WebSocket connected · subscribed to '+cryptoWatchlist.length+' spot tickers · public read-only feed.';
+  if(msg.code&&Number(msg.code)!==0&&status)status.textContent='Crypto.com subscription warning: '+(msg.message||'exchange error '+msg.code);
+  const items=msg.result?.data;
+  if(Array.isArray(items))for(const x of items){
+   const instrument=x.i||msg.result?.instrument_name;
+   if(!cryptoWatchlist.includes(instrument))continue;
+   const ts=Number(x.t)||Date.now();
+   cryptoQuotes[instrument]={instrument,price:Number.isFinite(Number(x.a))?Number(x.a):null,change_24h_pct:Number.isFinite(Number(x.c))?Number(x.c)*100:null,high_24h:Number.isFinite(Number(x.h))?Number(x.h):null,low_24h:Number.isFinite(Number(x.l))?Number(x.l):null,bid:Number.isFinite(Number(x.b))?Number(x.b):null,ask:Number.isFinite(Number(x.k))?Number(x.k):null,volume_24h_usd:Number.isFinite(Number(x.vv))?Number(x.vv):null,observed_at:new Date(ts).toISOString()};
+  }
+  renderCryptoTable();renderPaper();
+ };
+ marketSocket.onerror=()=>{if(status)status.textContent='Crypto.com WebSocket connection error. Check network access to stream.crypto.com.';};
+ marketSocket.onclose=()=>{
+  marketSocket=null;
+  if(marketWanted){if(status)status.textContent='Market feed disconnected; retrying…';marketRetry=setTimeout(connectCrypto,5000);}
+  else if(status)status.textContent='Market feed disconnected.';
+ };
+}
+function disconnectCrypto(){
+ marketWanted=false;if(marketRetry){clearTimeout(marketRetry);marketRetry=null;}
+ if(marketSocket){const s=marketSocket;marketSocket=null;s.onclose=null;try{s.close(1000,'ATLAS tab inactive')}catch{}}
+}
+$('#refreshCrypto').onclick=()=>{
+ marketWanted=false;if(marketRetry){clearTimeout(marketRetry);marketRetry=null;}
+ if(marketSocket){const s=marketSocket;marketSocket=null;s.onclose=null;try{s.close(1000,'ATLAS reconnect')}catch{}}
+ marketWanted=true;connectCrypto();
+};
 const PAPER_KEY='atlas_paper_account_v1',PAPER_START=10000,PAPER_FEE=.001,PAPER_SLIP=.0005;
 function paperRead(){try{const x=JSON.parse(localStorage.getItem(PAPER_KEY)||'null');if(x&&Number.isFinite(x.cash)&&x.positions&&Array.isArray(x.trades))return x;}catch{}return {cash:PAPER_START,positions:{},trades:[],created:new Date().toISOString()};}
 function paperWrite(x){localStorage.setItem(PAPER_KEY,JSON.stringify(x));}
@@ -180,7 +216,6 @@ $('#paperSubmit').onclick=()=>{
 };
 $('#paperReset').onclick=()=>{if(confirm('Reset the paper account and delete its local simulated trade history?')){localStorage.removeItem(PAPER_KEY);renderPaper();$('#paperMessage').textContent='Paper account reset to 10,000 USDT virtual cash.';}};
 async function refreshLive(){
- refreshCrypto();
  const status=$('#liveStatus');status.textContent='Fetching latest stored observations…';
  try{
   const r=await fetch('/api/market',{headers:{Accept:'application/json'}});
