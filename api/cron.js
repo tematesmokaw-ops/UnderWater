@@ -88,11 +88,11 @@ async function sec(rows) {
 
 function median(values) { const a=values.filter(Number.isFinite).sort((x,y)=>x-y); if(!a.length)return null; const m=Math.floor(a.length/2); return a.length%2?a[m]:(a[m-1]+a[m])/2; }
 async function gpuPrices(rows) {
-  const data=await get("https://unitedcompute.ai/api/v1/offers?limit=100").then(r=>r.json());
+  const data=await get("https://unitedcompute.ai/api/v1/offers?limit=500").then(r=>r.json());
   const offers=Array.isArray(data.offers)?data.offers:[];
   const groups=new Map();
   for(const o of offers) {
-    const gpu=o.gpu_name||o.gpu_id||"unknown";
+    const gpu=o.gpu_name||o.gpu_id||"unknown";\n    if(!/H100|H200|B200|B300|A100|L40S|RTX 4090|RTX 5090|MI300X/i.test(gpu)) continue;
     const pricing=o.pricing||o.price_kind||"unknown";
     const count=Math.max(1,Number(o.gpu_count||1));
     const total=Number(o.price_per_hour);
