@@ -1,5 +1,5 @@
 // ATLAS decision terminal: deterministic research triage, never an order router.
-const timeout=AbortSignal.timeout(9000);
+const timeout=()=>AbortSignal.timeout(6000);
 const CACHE_SECONDS=120;
 const now=()=>Date.now();
 function send(res,status,body){return res.status(status).json(body);}
@@ -69,7 +69,7 @@ function decide(asset, observations, timestamp){
   };
 }
 async function getLiveMarketObservations(assets) {
-  const r=await fetch("https://api.crypto.com/exchange/v1/public/get-tickers",{headers:{Accept:"application/json"},signal:timeout});
+  const r=await fetch("https://api.crypto.com/exchange/v1/public/get-tickers",{headers:{Accept:"application/json"},signal:timeout()});
   if(!r.ok) throw new Error("Crypto.com public ticker HTTP "+r.status);
   const body=await r.json();
   if(Number(body.code)!==0||!Array.isArray(body.result?.data)) throw new Error("Crypto.com returned an invalid ticker payload");
