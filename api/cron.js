@@ -122,7 +122,7 @@ async function gpuPrices(rows) {
 
 async function store(rows) {
   const base=process.env.SUPABASE_URL?.replace(/\/$/,"");
-  const key=process.env.SUPABASE_SERVICE_ROLE_KEY;
+  const key=(process.env.SUPABASE_SERVICE_ROLE_KEY||process.env.SB_SECRET);
   if(!base||!key) throw new Error("Supabase is not configured (SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY).");
   for(let i=0;i<rows.length;i+=100) {
     const r=await fetch(base+"/rest/v1/atlas_observations?on_conflict=source,metric,observed_at",{
@@ -137,7 +137,7 @@ module.exports=async function handler(req,res) {
   const secret=process.env.CRON_SECRET;
   if(!secret) return res.status(503).json({error:"CRON_SECRET is not configured"});
   if(req.headers.authorization!=="Bearer "+secret) return res.status(401).json({error:"Unauthorized"});
-  if(!process.env.SUPABASE_URL||!process.env.SUPABASE_SERVICE_ROLE_KEY) return res.status(503).json({error:"Supabase is not configured"});
+  if(!process.env.SUPABASE_URL||!(process.env.SUPABASE_SERVICE_ROLE_KEY||process.env.SB_SECRET)) return res.status(503).json({error:"Supabase is not configured"});
   const rows=[],status={};
   const jobs=[["credit",()=>credit(rows)],["stablecoins",()=>stablecoins(rows)],["akash",()=>akash(rows)],["gpu_prices",()=>gpuPrices(rows)],["sec",()=>sec(rows)]];
   await Promise.all(jobs.map(async ([name,fn])=>{
