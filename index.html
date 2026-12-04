@@ -83,7 +83,7 @@
 </div></section>
 <section id="live" class="view hide"><div class="grid">
 <div class="card s12"><div class="row"><h2>Live market data · API ingestion</h2><button class="btn secondary" id="refreshLive">Refresh stored data</button></div><p id="liveStatus" class="muted small">Checking configured data store…</p><div class="notice info">These panels show the latest stored public observations. Data is only live after Supabase credentials are configured and the weekly collector succeeds. No values are fabricated.</div></div>
-<div class="card s12"><div class="row"><h2>Crypto.com spot watchlist</h2><button class="btn secondary" id="refreshCrypto">Refresh market quotes</button></div><p id="cryptoStatus" class="muted small">Public read-only market feed. Cached briefly to limit requests.</p><div style="overflow:auto"><table><thead><tr><th>Instrument</th><th>Last price</th><th>24h change</th><th>24h high / low</th><th>Bid / ask</th><th>24h volume (USD)</th><th>Quote age</th></tr></thead><tbody id="cryptoTickerRows"><tr><td colspan="7" class="muted">Awaiting market data…</td></tr></tbody></table></div></div><div class="card s6"><h2>Credit & liquidity</h2><div id="creditLive" class="stack"><p class="muted">Awaiting connected database.</p></div><p class="small muted">Source: FRED public CSV series · weekly collection. Values in percentage points.</p></div>
+<div class="card s12"><div class="row"><h2>Global market breadth · CoinPaprika</h2><button class="btn secondary" id="refreshGlobal">Refresh global reference</button></div><p id="globalStatus" class="muted small">Cached cross-market context; not an exchange execution quote.</p><div class="three"><div><div class="k">Total market cap</div><div class="metric" id="globalCap">—</div></div><div><div class="k">24h global volume</div><div class="metric" id="globalVolume">—</div></div><div><div class="k">BTC dominance</div><div class="metric" id="globalDominance">—</div></div></div><p class="small muted" id="globalMeta">Waiting for reference snapshot.</p></div><div class="card s12"><div class="row"><h2>Crypto.com spot watchlist</h2><button class="btn secondary" id="refreshCrypto">Refresh market quotes</button></div><p id="cryptoStatus" class="muted small">Public read-only market feed. Cached briefly to limit requests.</p><div style="overflow:auto"><table><thead><tr><th>Instrument</th><th>Last price</th><th>24h change</th><th>24h high / low</th><th>Bid / ask</th><th>24h volume (USD)</th><th>Quote age</th></tr></thead><tbody id="cryptoTickerRows"><tr><td colspan="7" class="muted">Awaiting market data…</td></tr></tbody></table></div></div><div class="card s6"><h2>Credit & liquidity</h2><div id="creditLive" class="stack"><p class="muted">Awaiting connected database.</p></div><p class="small muted">Source: FRED public CSV series · weekly collection. Values in percentage points.</p></div>
 <div class="card s6"><h2>Crypto stablecoin flows</h2><div id="stableLive" class="stack"><p class="muted">Awaiting connected database.</p></div><p class="small muted">Source: DefiLlama free stablecoin supply and chain distribution endpoints. Supply changes are a flow proxy, not exchange inflows.</p></div>
 <div class="card s6"><h2>AI compute capacity</h2><div id="computeLive" class="stack"><p class="muted">Awaiting connected database.</p></div><p class="small muted">Sources: Akash public provider inventory for active/available capacity; United Compute free GPU offer aggregator for USD/GPU-hour medians. These are supply-side market indicators, not global AI demand.</p></div>
 <div class="card s6"><h2>Hyperscaler capital expenditure</h2><div id="capexLive" class="stack"><p class="muted">Awaiting connected database.</p></div><p class="small muted">Source: SEC companyfacts XBRL. Reported filing values; periods and accounting tags must be compared consistently.</p></div>
@@ -236,6 +236,22 @@ async function refreshLive(){
   $('#collectorStatus').innerHTML='<div class="item"><b>Database connection</b><p>Connected · '+j.count+' observations returned</p></div><div class="item"><b>Retention</b><p>90-day cleanup configured in Supabase</p></div><div class="item"><b>Latest data timestamp</b><p>'+esc(latest)+'</p></div>';
  }catch(e){status.textContent='Live endpoint unavailable: '+e.message;}
 }
+async function refreshGlobal(){
+ const status=$('#globalStatus');if(status)status.textContent='Fetching cached CoinPaprika global reference…';
+ try{
+  const r=await fetch('/api/global-market',{headers:{Accept:'application/json'}});
+  const x=await r.json();
+  if(!r.ok)throw new Error(x.error||'Global reference unavailable');
+  const money=n=>Number.isFinite(n)?new Intl.NumberFormat('en-US',{style:'currency',currency:'USD',notation:'compact',maximumFractionDigits:2}).format(n):'—';
+  $('#globalCap').textContent=money(x.market_cap_usd);
+  $('#globalVolume').textContent=money(x.volume_24h_usd);
+  $('#globalDominance').textContent=Number.isFinite(x.bitcoin_dominance_percentage)?x.bitcoin_dominance_percentage.toFixed(2)+'%':'—';
+  $('#globalMeta').textContent='Source: CoinPaprika · '+(x.observed_at||'timestamp unavailable')+' · '+(x.cryptocurrencies_number??'—')+' assets / '+(x.markets_number??'—')+' markets · 5-minute server cache';
+  if(status)status.textContent='Global reference available. Context only; no trading signal.';
+ }catch(e){if(status)status.textContent='Global reference unavailable: '+e.message;}
+}
+$('#refreshGlobal').onclick=refreshGlobal;
+refreshGlobal();
 $('#refreshLive').onclick=refreshLive;
 
 renderLedger();
