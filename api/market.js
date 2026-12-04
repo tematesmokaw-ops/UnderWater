@@ -7,7 +7,7 @@ module.exports=async function handler(req,res) {
   const u=new URL(base+"/rest/v1/atlas_observations");
   u.searchParams.set("select","source,metric,observed_at,value,unit,payload");
   u.searchParams.set("order","observed_at.desc");
-  u.searchParams.set("limit","200");
+  u.searchParams.set("limit","500");
   const r=await fetch(u,{headers:{apikey:key,Authorization:"Bearer "+key},signal:timeout});
   if(!r.ok) return res.status(502).json({error:"Database query failed"});
   const data=await r.json();
