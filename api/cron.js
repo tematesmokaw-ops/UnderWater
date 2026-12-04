@@ -85,7 +85,39 @@ async function sec(rows) {
   }));
   return {companies:CIKS.length};
 }
-async function store(rows) {
+
+function median(values) { const a=values.filter(Number.isFinite).sort((x,y)=>x-y); if(!a.length)return null; const m=Math.floor(a.length/2); return a.length%2?a[m]:(a[m-1]+a[m])/2; }
+async function gpuPrices(rows) {
+  const data=await get("https://unitedcompute.ai/api/v1/offers?limit=100").then(r=>r.json());
+  const offers=Array.isArray(data.offers)?data.offers:[];
+  const groups=new Map();
+  for(const o of offers) {
+    const gpu=o.gpu_name||o.gpu_id||"unknown";
+    const pricing=o.pricing||o.price_kind||"unknown";
+    const count=Math.max(1,Number(o.gpu_count||1));
+    const total=Number(o.price_per_hour);
+    const perGpu=Number.isFinite(Number(o.price_per_gpu_hour))?Number(o.price_per_gpu_hour):(Number.isFinite(total)?total/count:NaN);
+    if(!Number.isFinite(perGpu)) continue;
+    const key=gpu+"|"+pricing;
+    if(!groups.has(key)) groups.set(key,{gpu,pricing,prices:[],providers:new Set(),regions:new Set(),fresh:[],examples:[]});
+    const g=groups.get(key); g.prices.push(perGpu);
+    if(o.provider_name)g.providers.add(o.provider_name);
+    for(const region of (o.regions||[])) if(region.location)g.regions.add(region.location);
+    if(typeof o.fresh==="boolean")g.fresh.push(o.fresh);
+    if(g.examples.length<4)g.examples.push({provider:o.provider_name||o.provider_id,price_per_gpu_hour:perGpu,region:o.regions?.[0]?.location||null,checked_at:o.checked_at||null});
+  }
+  for(const g of groups.values()) {
+    const slug=(g.gpu+"_"+g.pricing).toLowerCase().replace(/[^a-z0-9]+/g,"_");
+    add(rows,"UnitedCompute","gpu_price_usd_per_gpu_hour_"+slug,median(g.prices),"USD/GPU-hour",{
+      gpu:g.gpu,pricing:g.pricing,offer_count:g.prices.length,provider_count:g.providers.size,
+      providers:[...g.providers].slice(0,12),regions:[...g.regions].slice(0,12),
+      fresh:g.fresh.length?g.fresh.every(Boolean):null,updated_at:data.updated_at||null,
+      license:"CC BY 4.0",attribution:"United Compute"
+    },data.updated_at||new Date().toISOString());
+  }
+  return {offers:offers.length,price_groups:groups.size,updated_at:data.updated_at||null};
+}
+\nasync function store(rows) {
   const base=process.env.SUPABASE_URL?.replace(/\/$/,"");
   const key=process.env.SUPABASE_SERVICE_ROLE_KEY;
   if(!base||!key) throw new Error("Supabase is not configured (SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY).");
@@ -104,7 +136,7 @@ module.exports=async function handler(req,res) {
   if(req.headers.authorization!=="Bearer "+secret) return res.status(401).json({error:"Unauthorized"});
   if(!process.env.SUPABASE_URL||!process.env.SUPABASE_SERVICE_ROLE_KEY) return res.status(503).json({error:"Supabase is not configured"});
   const rows=[],status={};
-  const jobs=[["credit",()=>credit(rows)],["stablecoins",()=>stablecoins(rows)],["akash",()=>akash(rows)],["sec",()=>sec(rows)]];
+  const jobs=[["credit",()=>credit(rows)],["stablecoins",()=>stablecoins(rows)],["akash",()=>akash(rows)],["gpu_prices",()=>gpuPrices(rows)],["sec",()=>sec(rows)]];
   await Promise.all(jobs.map(async ([name,fn])=>{
     try { status[name]=await fn()||"ok"; }
     catch(e) { status[name]={error:String(e.message||e)}; }
@@ -112,5 +144,5 @@ module.exports=async function handler(req,res) {
   if(!rows.length) return res.status(502).json({ok:false,status,stored:0});
   try { await store(rows); }
   catch(e) { return res.status(502).json({ok:false,status,stored:0,error:e.message}); }
-  return res.status(200).json({ok:true,stored:rows.length,status,retention_days:90,api_calls_budget:"2 FRED + 2 DefiLlama + 1 Akash + up to 4 SEC requests per weekly run"});
+  return res.status(200).json({ok:true,stored:rows.length,status,retention_days:90,api_calls_budget:"2 FRED + 2 DefiLlama + 1 Akash + 1 United Compute + up to 4 SEC requests per weekly run"});
 };
