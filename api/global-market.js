@@ -9,7 +9,7 @@ module.exports=async function handler(req,res) {
     const x=await r.json();
     const number=(v)=>Number.isFinite(Number(v))?Number(v):null;
     return res.status(200).json({
-      source:"CoinPaprika",observed_at:x.last_updated||new Date().toISOString(),
+      source:"CoinPaprika",observed_at:(Number.isFinite(Number(x.last_updated))&&Number(x.last_updated)>1000000000?new Date(Number(x.last_updated)*1000).toISOString():(x.last_updated||new Date().toISOString())),
       market_cap_usd:number(x.market_cap_usd),volume_24h_usd:number(x.volume_24h_usd),
       bitcoin_dominance_percentage:number(x.bitcoin_dominance_percentage),
       cryptocurrencies_number:number(x.cryptocurrencies_number),
