@@ -29,7 +29,7 @@ The latest production deployment is hosted on Vercel. The Git repository is upda
 
 See [ATLAS Decision Model Audit](docs/ATLAS_DECISION_MODEL_AUDIT.md) for the factor weights, freshness rules, hard gates, cross-asset risk framework and calibration requirements.
 
-- The paper simulator refreshes public Crypto.com spot quotes before simulated orders and blocks stale quotes (120-second maximum).
+- The paper simulator refreshes public Crypto.com spot quotes before simulated orders, then requires a fresh top-50 order book (15-second maximum), spread and estimated impact below 100 bps, and notional no greater than 0.5% of that venue's 24h volume. It estimates a depth-weighted VWAP plus a 0.05% adverse buffer; no exchange order is sent.
 - Supported pairs currently include the initial BTC/ETH/CRO/SOL/XRP/ADA/DOGE/LINK watchlist plus NEAR and ALGO.
 - Daily collector observations are persisted with source, timestamp, quality and methodology; provider-run telemetry is logged when the scheduled job executes.
 - The decision terminal reports evidence coverage only. It must not be interpreted as expected return, win probability or investment attractiveness.
