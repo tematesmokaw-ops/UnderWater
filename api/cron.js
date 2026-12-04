@@ -19,7 +19,8 @@ function add(rows,source,metric,value,unit,payload={},observedAt=new Date().toIS
 async function credit(rows) {
   const ids=["BAMLH0A0HYM2","BAMLC0A0CM"];
   await Promise.all(ids.map(async id=>{
-    const since=new Date(Date.now()-90*86400000).toISOString().slice(0,10);\n    const res=await get(`https://fred.stlouisfed.org/graph/fredgraph.csv?id=${id}&cosd=${since}`);
+    const since=new Date(Date.now()-90*86400000).toISOString().slice(0,10);
+    const res=await get(`https://fred.stlouisfed.org/graph/fredgraph.csv?id=${id}&cosd=${since}`);
     const all=csvRows(await res.text()).slice(-30);
     for(const [date,value] of all) add(rows,"FRED",id,Number(value),"percentage_points",{date,series_id:id},new Date(date+"T00:00:00Z").toISOString());
   }));
@@ -92,7 +93,8 @@ async function gpuPrices(rows) {
   const offers=Array.isArray(data.offers)?data.offers:[];
   const groups=new Map();
   for(const o of offers) {
-    const gpu=o.gpu_name||o.gpu_id||"unknown";\n    if(!/H100|H200|B200|B300|A100|L40S|RTX 4090|RTX 5090|MI300X/i.test(gpu)) continue;
+    const gpu=o.gpu_name||o.gpu_id||"unknown";
+    if(!/H100|H200|B200|B300|A100|L40S|RTX 4090|RTX 5090|MI300X/i.test(gpu)) continue;
     const pricing=o.pricing||o.price_kind||"unknown";
     const count=Math.max(1,Number(o.gpu_count||1));
     const total=Number(o.price_per_hour);
