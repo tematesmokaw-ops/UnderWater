@@ -46,7 +46,7 @@ Important data limitations:
 ## Retention and spend controls
 
 - Database table: `public.atlas_observations`.
-- Cleanup: daily deletion of observations older than 90 days using Supabase `pg_cron`.
+- Cleanup: daily deletion of observations older than 90 days using Supabase `pg_cron`.\n- A tiny daily database-only heartbeat is also scheduled; it makes no upstream API calls and is intended to reduce Free-tier inactivity pauses, but Supabase does not guarantee that any specific job prevents pausing.
 - Unique key prevents duplicate source/metric/timestamp rows.
 - RLS is enabled; access is revoked from anon/authenticated roles and the service role is used only server-side.
 - No per-minute or per-page API polling; one weekly collection.
