@@ -26,7 +26,7 @@ function decide(asset, observations, timestamp){
     if(!Number.isFinite(t)) continue;
     const g=groupMetric(o.metric);
     if(!g) continue;
-    if(!latestByFactor[g]||t>latestByFactor[g].time) latestByFactor[g]={time:t,source:o.source,metric:o.metric,stale_after_seconds:o.stale_after_seconds};
+    if(!latestByFactor[g]||t>latestByFactor[g].time) latestByFactor[g]={time:t,source:o.source,metric:o.metric,stale_after_seconds:o.stale_after_seconds,quality_grade:o.quality_grade};
     if(o.source)sources.add(o.source);
   }
   let coverage=0,staleFactors=[],freshFactors=[];
@@ -34,9 +34,10 @@ function decide(asset, observations, timestamp){
     const item=latestByFactor[factor];
     const maxAge=item?.stale_after_seconds||DEFAULT_FRESHNESS_SECONDS[factor];
     const age=item?(timestamp-item.time)/1000:null;
-    const fresh=item&&age>=0&&age<=maxAge;
+    const qualityUsable=item&&["high","medium"].includes(String(item.quality_grade||"").toLowerCase());
+    const fresh=item&&qualityUsable&&age>=0&&age<=maxAge;
     if(fresh){groups.add(factor);coverage+=weight;freshFactors.push(factor);}
-    else if(item)staleFactors.push({factor,age_seconds:Math.round(age),max_age_seconds:maxAge});
+    else if(item)staleFactors.push({factor,age_seconds:Number.isFinite(age)?Math.round(age):null,max_age_seconds:maxAge,quality_grade:item.quality_grade||"ungraded"});
   }
   const marketFresh=groups.has("market");
   const securityFresh=groups.has("security");
