@@ -53,7 +53,7 @@ function decide(asset, observations, timestamp){
 module.exports=async function handler(req,res){
   if(req.method!=="GET") return send(res,405,{error:"Method not allowed"});
   res.setHeader("Cache-Control","s-maxage=120, stale-while-revalidate=300");
-  const base=process.env.SUPABASE_URL?.replace(/\/$/,""),key=process.env.SUPABASE_SERVICE_ROLE_KEY;
+  const base=process.env.SUPABASE_URL?.replace(/\/$/,""),key=(process.env.SUPABASE_SERVICE_ROLE_KEY||process.env.SB_SECRET);
   if(!base||!key) return send(res,503,{configured:false,error:"Research database credentials are not configured",decisions:[]});
   try{
     const headers={apikey:key,Authorization:"Bearer "+key,Accept:"application/json"};
