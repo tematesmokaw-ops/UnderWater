@@ -14,9 +14,10 @@ The non-secret organization/project IDs are pinned in `.vercel/project.json` and
 
 ## Crypto.com public market data and paper trading
 
-- `GET /api/crypto` calls the official Crypto.com Exchange v1 public `public/get-tickers` endpoint. It requires no API key and does not access account balances, orders, deposits, withdrawals or wallets.
-- The route filters a fixed spot watchlist (BTC, ETH, CRO, SOL, XRP, ADA, DOGE and LINK quoted in USDT) and applies a 15-second Vercel edge cache with stale-while-revalidate.
-- The browser refreshes only when the Live Data view is opened or the user presses refresh; there is no background polling loop.
+- The browser opens one public market-data WebSocket at `wss://stream.crypto.com/exchange/v1/market` and subscribes to ticker channels for BTC, ETH, CRO, SOL, XRP, ADA, DOGE and LINK quoted in USDT.
+- No API key is required. This channel does not access account balances, orders, deposits, withdrawals or wallets.
+- The connection is active only while the Live Data or Paper Trading tab is open; it closes when leaving those tabs. The client handles Crypto.com heartbeat messages and waits one second before subscribing as the exchange recommends.
+- A REST all-tickers request from Vercel timed out in testing, so it was removed in favor of the exchange WebSocket. The browser WebSocket is the primary live-feed path; it still needs confirmation in the user browser/network.
 - Paper trading is a local-browser simulation with 10,000 USDT virtual starting cash, 0.10% assumed fee and 0.05% adverse slippage. These are explicit simulation assumptions, not Crypto.com fee estimates. Positions and journal stay in localStorage on that browser only.
 - No authenticated Crypto.com API keys are configured. No live trading, wallet signing, transfers or withdrawals are implemented or permitted.
 
@@ -43,7 +44,7 @@ Supabase Free currently includes 500 MB database per project, 5 GB egress, and c
 | SEC EDGAR Company Facts | Reported CapEx, R&D and revenue for Microsoft, Alphabet, Amazon and Meta | No API key; descriptive User-Agent required | Up to 4 |
 | Vast.ai direct API | GPU offers and hourly spot pricing | API key required | Not integrated |
 
-At most 10 upstream requests per weekly run (plus database writes). Crypto.com public market quotes are a separate on-demand route, cached for 15 seconds at Vercel; no periodic client polling is used. FRED's formal JSON API requires a key; this initial connector uses the unkeyed graph CSV download route, which is a download interface rather than a versioned API contract. It may change, so monitor failures. No browser polling. The UI reads stored data only when its Live Data tab is opened or refreshed.
+At most 10 upstream requests per weekly run (plus database writes). Crypto.com public tickers use one browser WebSocket session while the Live Data or Paper Trading tab is open; no periodic REST polling is used. FRED's formal JSON API requires a key; this initial connector uses the unkeyed graph CSV download route, which is a download interface rather than a versioned API contract. It may change, so monitor failures. No browser polling. The UI reads stored data only when its Live Data tab is opened or refreshed.
 
 Important data limitations:
 - Akash's active/total GPU units are a decentralized-network capacity proxy, not global AI compute utilization.
