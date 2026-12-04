@@ -1,6 +1,14 @@
 {
   "cleanUrls": true,
   "trailingSlash": false,
+  "functions": {
+    "api/cron.js": {
+      "maxDuration": 30
+    },
+    "api/market.js": {
+      "maxDuration": 10
+    }
+  },
   "crons": [
     {
       "path": "/api/cron",
