@@ -31,14 +31,16 @@ Supabase Free currently includes 500 MB database per project, 5 GB egress, and c
 | FRED public graph CSV | US high-yield and broad corporate option-adjusted spreads | No API key for graph CSV downloads | 2 |
 | DefiLlama free API | Total stablecoin supply history and chain distribution | No API key | 2 |
 | Akash Console API | Public provider inventory, GPU capacity and active/available capacity | No API key | 1 |
-| United Compute | Aggregated GPU offers, per-GPU hourly pricing, offer freshness and provider breadth | No API key; CC BY 4.0 attribution | 1 |\n| SEC EDGAR Company Facts | Reported CapEx, R&D and revenue for Microsoft, Alphabet, Amazon and Meta | No API key; descriptive User-Agent required | Up to 4 |
+| United Compute | Aggregated GPU offers, per-GPU hourly pricing, offer freshness and provider breadth | No API key; CC BY 4.0 attribution | 1 |
+| SEC EDGAR Company Facts | Reported CapEx, R&D and revenue for Microsoft, Alphabet, Amazon and Meta | No API key; descriptive User-Agent required | Up to 4 |
 | Vast.ai direct API | GPU offers and hourly spot pricing | API key required | Not integrated |
 
 At most 10 upstream requests per weekly run (plus database writes). FRED's formal JSON API requires a key; this initial connector uses the unkeyed graph CSV download route, which is a download interface rather than a versioned API contract. It may change, so monitor failures. No browser polling. The UI reads stored data only when its Live Data tab is opened or refreshed.
 
 Important data limitations:
 - Akash's active/total GPU units are a decentralized-network capacity proxy, not global AI compute utilization.
-- United Compute aggregates provider offers; prices are asking prices and availability can be stale. Preserve freshness, provider count and CC BY 4.0 attribution; it is not realized workload utilization.\n- Vast.ai's direct API requires an account API key; direct integration is not enabled.
+- United Compute aggregates provider offers; prices are asking prices and availability can be stale. Preserve freshness, provider count and CC BY 4.0 attribution; it is not realized workload utilization.
+- Vast.ai's direct API requires an account API key; direct integration is not enabled.
 - SEC XBRL values are reported filing facts. Cash-flow values may be year-to-date or annual; compare matching periods and tags before calculating growth.
 - FRED spread series are macro credit indicators, not direct measures of software budgets.
 - Stablecoin circulating supply and chain distribution are not the same as exchange net flows or spot-market buying pressure.
@@ -46,7 +48,8 @@ Important data limitations:
 ## Retention and spend controls
 
 - Database table: `public.atlas_observations`.
-- Cleanup: daily deletion of observations older than 90 days using Supabase `pg_cron`.\n- A tiny daily database-only heartbeat is also scheduled; it makes no upstream API calls and is intended to reduce Free-tier inactivity pauses, but Supabase does not guarantee that any specific job prevents pausing.
+- Cleanup: daily deletion of observations older than 90 days using Supabase `pg_cron`.
+- A tiny daily database-only heartbeat is also scheduled; it makes no upstream API calls and is intended to reduce Free-tier inactivity pauses, but Supabase does not guarantee that any specific job prevents pausing.
 - Unique key prevents duplicate source/metric/timestamp rows.
 - RLS is enabled; access is revoked from anon/authenticated roles and the service role is used only server-side.
 - No per-minute or per-page API polling; one weekly collection.
