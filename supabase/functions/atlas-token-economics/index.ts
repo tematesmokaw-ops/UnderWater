@@ -254,10 +254,10 @@ Deno.serve(async (req: Request) => {
     // VVV burn event history: verified ERC-20 Transfer events sent to the zero address.
     if (verified.has("vvv")) {
       try {
-        const token = "0xacfe6019ed1a7dc6f7b508c02d1b04ec88cc21bf", baseUrl = "https://base-rpc.publicnode.com";
+        const token = "0xacfe6019ed1a7dc6f7b508c02d1b04ec88cc21bf", baseUrl = "https://rpc.nodeflare.app/base/public";
         const transferTopic = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
         const zeroTopic = "0x0000000000000000000000000000000000000000000000000000000000000000";
-        const latestBlock = Number(BigInt(await rpcCallFallback([baseUrl, "https://base.llamarpc.com", "https://mainnet.base.org"], "eth_blockNumber", [])));
+        const latestBlock = Number(BigInt(await rpcCallFallback([baseUrl, "https://base.api.onfinality.io/public", "https://base.nodely.dev", "https://mainnet.base.org"], "eth_blockNumber", [])));
         const state = await readSyncState("vvv-burns-backfill");
         const startBlock = state?.last_block !== null && state?.last_block !== undefined ? Number(state.last_block) + 1 : 25000000;
         const backfillEnd = Math.min(latestBlock, startBlock + 4999), liveStart = Math.max(25000000, latestBlock - 3999);
@@ -265,14 +265,14 @@ Deno.serve(async (req: Request) => {
         const seenLogs = new Map<string, any>();
         for (const [from, to] of ranges) {
           const [burnLogs, mintLogs] = await Promise.all([
-            rpcCallFallback([baseUrl, "https://base.llamarpc.com", "https://mainnet.base.org"], "eth_getLogs", [{ address: token, fromBlock: "0x" + from.toString(16), toBlock: "0x" + to.toString(16), topics: [transferTopic, null, zeroTopic] }]),
+            rpcCallFallback([baseUrl, "https://base.api.onfinality.io/public", "https://base.nodely.dev", "https://mainnet.base.org"], "eth_getLogs", [{ address: token, fromBlock: "0x" + from.toString(16), toBlock: "0x" + to.toString(16), topics: [transferTopic, null, zeroTopic] }]),
             rpcCall(baseUrl, "eth_getLogs", [{ address: token, fromBlock: "0x" + from.toString(16), toBlock: "0x" + to.toString(16), topics: [transferTopic, zeroTopic] }])
           ]);
           for (const log of [...(burnLogs || []), ...(mintLogs || [])]) seenLogs.set(log.transactionHash + "|" + parseInt(log.logIndex, 16), log);
         }
         const logs = [...seenLogs.values()], blockNums = [...new Set(logs.map((x: any) => x.blockNumber))], blockTimes = new Map<string, string>();
         await Promise.all(blockNums.map(async (hex: string) => {
-          try { const b = await rpcCallFallback([baseUrl, "https://base.llamarpc.com", "https://mainnet.base.org"], "eth_getBlockByNumber", [hex, false]); if (b?.timestamp) blockTimes.set(hex, new Date(Number(BigInt(b.timestamp)) * 1000).toISOString()); } catch {}
+          try { const b = await rpcCallFallback([baseUrl, "https://base.api.onfinality.io/public", "https://base.nodely.dev", "https://mainnet.base.org"], "eth_getBlockByNumber", [hex, false]); if (b?.timestamp) blockTimes.set(hex, new Date(Number(BigInt(b.timestamp)) * 1000).toISOString()); } catch {}
         }));
         for (const log of logs) {
           const from = "0x" + String(log.topics?.[1] || "").slice(-40), to = "0x" + String(log.topics?.[2] || "").slice(-40), raw = BigInt(log.data || "0x0");
