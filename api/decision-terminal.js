@@ -50,6 +50,11 @@ function decide(asset, observations, timestamp){
   const metricEvidence=buildMetricEvidence(observations,timestamp);
   const metricByName=new Map(metricEvidence.map(x=>[x.metric,x]));
   const driverSignals=[];
+  const lowQuality=metricEvidence.filter(m=>String(m.quality_grade||"").toLowerCase()==="low");
+  if(lowQuality.length){
+    const names=lowQuality.map(m=>m.metric.replace(/_/g," ")).slice(0,4).join(", ");
+    driverSignals.push({type:"data_quality_warning",severity:"warning",metric:"quality_grade",message:lowQuality.length+" low-quality observation(s) are excluded from trusted evidence: "+names+(lowQuality.length>4?" and others":"")+". Resolve provider reconciliation before using these figures directionally."});
+  }
   const identityBlocked=asset.identity_gate===true || asset.identity_status==="blocked";
   for(const o of observations){
     const t=Date.parse(o.observed_at||"");
@@ -96,6 +101,12 @@ function decide(asset, observations, timestamp){
   const spotVolume=metricByName.get("spot_volume_24h_usd");
   const derivativesVolume=metricByName.get("perpetual_quote_volume_24h_usd");
   const oiTrend=metricByName.get("open_interest_usd");
+  if(funding8&&funding8.value>=0.05){
+    driverSignals.push({type:"elevated_positive_funding",severity:"warning",metric:"funding_rate_8h_normalized_pct",message:"8h-normalized funding is elevated at "+funding8.value.toFixed(3)+"%. Long positions are paying shorts; long-side positioning may be crowded. This is a leverage-risk clue, not a price forecast."});
+  }
+  if(funding8&&funding8.value<=-0.05){
+    driverSignals.push({type:"elevated_negative_funding",severity:"watch",metric:"funding_rate_8h_normalized_pct",message:"8h-normalized funding is strongly negative at "+funding8.value.toFixed(3)+"%. Short positions are paying longs; short-side positioning may be crowded. This is not proof of an imminent squeeze."});
+  }
   if(feeTrend?.change_7d_pct!==null&&feeTrend?.change_7d_pct>=15&&price24&&price24.value<=0){
     driverSignals.push({type:"fees_price_divergence",severity:"watch",metric:"protocol_fees_7d_usd",change_pct:feeTrend.change_7d_pct,message:"Rolling 7-day protocol fees are up "+feeTrend.change_7d_pct.toFixed(1)+"% versus the snapshot from roughly 7 days earlier while the token's observed 24h price change is flat or negative. Research lead, not a buy signal."});
   }
@@ -146,6 +157,7 @@ function getLiveMarketObservations(assets,tickers) {
     add("spot_bid",q.b===null||q.b===undefined?null:Number(q.b),unit);
     add("spot_ask",q.k===null||q.k===undefined?null:Number(q.k),unit);
     add("spot_volume_24h_usd",q.vv===null||q.vv===undefined?null:Number(q.vv),"USD");
+    add("spot_change_24h_pct",q.c===null||q.c===undefined?null:Number(q.c)*100,"percent",true);
     if(Number.isFinite(Number(q.b))&&Number(q.b)>0&&Number.isFinite(Number(q.k))&&Number(q.k)>0)
       add("spot_spread_bps",(Number(q.k)-Number(q.b))/((Number(q.k)+Number(q.b))/2)*10000,"basis_points",true);
   }
@@ -229,6 +241,19 @@ module.exports=async function handler(req,res){
     for(const item of news){if(!item.asset_id)continue;if(!newsByAsset.has(item.asset_id))newsByAsset.set(item.asset_id,[]);newsByAsset.get(item.asset_id).push({source:item.source,title:item.title,url:item.url,published_at:item.published_at,category:item.category,sentiment:item.sentiment,relevance_score:item.relevance_score,classification:"headline match only; verify source and causality"});}
     const ts=now();
     const decisions=assets.map(a=>{const d=decide(a,byAsset.get(a.asset_id)||[],ts);d.headline_leads=(newsByAsset.get(a.asset_id)||[]).slice(0,5);if(d.headline_leads.length)d.reasons.push("Headline matches found: "+d.headline_leads.length+". They are leads, not proof of cause.");return d;});
+    const btcAsset=assets.find(a=>String(a.symbol||"").toUpperCase()==="BTC");
+    const btcEvidence=btcAsset?buildMetricEvidence(byAsset.get(btcAsset.asset_id)||[],ts).find(m=>m.metric==="spot_change_24h_pct"):null;
+    const btcReturn=btcEvidence&&Number.isFinite(Number(btcEvidence.value))?Number(btcEvidence.value):null;
+    for(const d of decisions){
+      const own=d.factor_evidence.find(m=>m.metric==="spot_change_24h_pct");
+      d.relative_to_btc_24h_pct=null;
+      if(d.symbol==="BTC"&&btcReturn!==null){d.relative_to_btc_24h_pct=0;continue;}
+      if(btcReturn===null||!own||!Number.isFinite(Number(own.value)))continue;
+      const relative=Number(own.value)-btcReturn;
+      d.relative_to_btc_24h_pct=Number(relative.toFixed(2));
+      if(relative<=-3)d.driver_signals.push({type:"btc_relative_underperformance",severity:"warning",metric:"spot_change_24h_pct",change_pct:relative,message:"Underperformed BTC by "+Math.abs(relative).toFixed(2)+" percentage points over 24h. This is relative weakness; check liquidity, catalysts and fundamentals before interpreting it."});
+      else if(relative>=3)d.driver_signals.push({type:"btc_relative_strength",severity:"watch",metric:"spot_change_24h_pct",change_pct:relative,message:"Outperformed BTC by "+relative.toFixed(2)+" percentage points over 24h. Check whether spot volume and protocol fundamentals confirm the relative strength."});
+    }
     const counts=decisions.reduce((a,d)=>(a[d.status]=(a[d.status]||0)+1,a),{});
     return send(res,200,{configured:true,generated_at:new Date(ts).toISOString(),mode:"LIVE_PUBLIC_DATA_PAPER_ONLY",asset_count:assets.length,observation_count:mergedObservations.size,fundamental_observation_count:fundamentals.length,volume_observation_count:volumeHistory.length,derivative_observation_count:derivativesHistory.length,news_count:news.length,live_market_observation_count:liveMarket.observations.length,live_market_assets_count:assets.length-liveMarket.unavailable.length,market_provider:liveMarket,counts,decisions,
       governance:{live_execution_enabled:false,signing_enabled:false,order_submission_enabled:false,reason:"Live execution is disabled. This terminal produces research decisions only."}});
