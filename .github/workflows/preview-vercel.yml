@@ -73,6 +73,10 @@ jobs:
           grep -q "QUICK LOOKUP" /tmp/atlas-lookup.html
           vercel curl "$BASE_URL/api/decision-brief" > /tmp/atlas-decision.json
           node -e "const d=require('/tmp/atlas-decision.json'); if(!d.configured || !Array.isArray(d.briefs) || d.briefs.length < 1 || !d.governance || d.governance.live_execution_enabled !== false) process.exit(1); console.log('PASS: protected preview serves Decision Desk and live read-only API data; briefs='+d.briefs.length);"
+          vercel curl "$BASE_URL/api/lookup" -X POST -H "Content-Type: application/json" -d '{"q":"0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48","type":"token"}' > /tmp/atlas-lookup-api.json
+          node -e "const d=require('/tmp/atlas-lookup-api.json'); if(!d.ok || d.kind !== 'token' || d.token?.symbol !== 'USDC' || !d.security?.available || !Number.isFinite(d.market?.price_usd)) process.exit(1); console.log('PASS: deployed Quick Lookup token API returns live USDC market and GoPlus security data');"
+          vercel curl "$BASE_URL/api/lookup" -X POST -H "Content-Type: application/json" -d '{"q":"0xa1606E03121b94e73dE7338b32C2b1f42986F91e","type":"wallet","chain":"ethereum"}' > /tmp/atlas-wallet-api.json
+          node -e "const d=require('/tmp/atlas-wallet-api.json'); if(!d.ok || d.kind !== 'wallet' || !(d.transactions_sampled > 0)) process.exit(1); console.log('PASS: deployed Quick Lookup wallet API returns indexed EVM activity');"
 
       - name: Browser interaction tests (isolated fixture server)
         run: |
