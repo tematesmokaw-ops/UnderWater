@@ -13,15 +13,15 @@ No protocol-level fee or revenue figure is currently attributed to a token merel
 
 | Data family | Stored rows / coverage at snapshot | Source and cadence |
 |---|---:|---|
-| Market observations | 2,940 total rows across 22 assets; 18 currently verified assets have spot observations | Crypto.com spot price, bid/ask spread, 24h volume and 24h change. Price/spread sampled about hourly; volume/change refreshed much less often. |
+| Market observations | 2,977 total rows across 22 assets; 18 of 19 currently eligible verified assets have spot observations | Crypto.com spot price, bid/ask spread, 24h volume and 24h change. Price/spread sampled about hourly; volume/change refreshed much less often. |
 | Derivatives | 169 observations across 13 assets | Binance Futures funding and open interest; 12-hour freshness gate. |
 | Protocol fundamentals | 48 observations across 5 protocols | DefiLlama fees, revenue, holders-revenue labels and TVL; protocol scope only. |
-| News | 65 unique items | CoinDesk and Decrypt RSS; headline-level records, not full article analysis. |
-| Decision briefs | 818 stored briefs across 27 assets | Market-relative brief generation; approximately hourly per asset. |
+| News | 67 unique items | CoinDesk and Decrypt RSS; headline-level records, not full article analysis. |
+| Decision briefs | 845 stored briefs across 27 assets | Market-relative brief generation; approximately hourly per asset. |
 | Holder evidence | Concentration observations for 2 assets | Blockscout holder snapshots and limited transfer samples; not full wallet flows or retention. |
-| Token-economics registry | 9 mechanisms across 6 assets: 8 direct mechanisms, 1 context-only | Official token/protocol documentation and verified on-chain contract/chain reads. |
-| Token-economics observations | 13 numeric observations across 5 assets at the 15:55 run | ETH, SOL, LINK, RENDER and VVV; high/medium evidence grades. |
-| Token-economics events | 1 verified event at the 15:55 run | One RENDER SPL Burn/BurnChecked instruction; Render account history is still backfilling. |
+| Token-economics registry | 9 mechanisms across 6 assets: 8 direct token mechanisms, 1 protocol-context-only mechanism | Official token/protocol documentation and verified on-chain contract/chain reads. |
+| Token-economics observations | 25 numeric observations across 5 assets at the 16:20 run (14 high-grade, 11 medium-grade) | ETH, SOL, LINK, RENDER and VVV; high/medium evidence grades. |
+| Token-economics events | 1,613 transaction events at the 16:20 run | 1,606 VVV Base events (858 zero-address burns, 748 mints) plus 7 RENDER SPL burn instructions. The VVV event history is discontinuous and timestamp repair is still in progress. |
 
 Asset identity status at snapshot: 19 verified, 4 unverified, 4 blocked. Crypto.com returned pairs for 18 of 19 currently eligible verified assets. One verified asset has no matched market pair. Historical spot rows remain for 3 unverified and 1 blocked asset from before the identity gate; those residual rows must not be interpreted as current verified coverage.
 
@@ -35,9 +35,9 @@ Asset identity status at snapshot: 19 verified, 4 unverified, 4 blocked. Crypto.
 | RENDER | Foundation-linked multi-sig ATA balance of 464,399.1180 RENDER; one verified SPL burn event of 31.24256212 RENDER | ATA inventory is not cumulative burn. The event proves one burn instruction, not full BME coverage. |
 | VVV | ERC-20 totalSupply 115,323,388.5569 VVV; staking-contract balance 33,390,506.2368 VVV; zero-address balance 33,985,721.0487 VVV; current emission rate 2,000,000 VVV/year | totalSupply is issued supply, not circulating supply. Venice documents zero-address transfers as burns; the zero-address balance must be tracked separately. Staking-contract balance is not a unique-staker count. Emission rate is a forward rate, not realized minting. |
 
-The VVV collector also indexes zero-address burn-sink transfers, mints from zero and EmissionRateUpdated events. The available public Base RPC prunes history before block 53,000,000, so event-level backfill begins at that boundary. The zero-address balance snapshot is an all-time cumulative sink-balance measure and is separate from the partial event history.
+The VVV collector indexes zero-address burn-sink transfers and mints from zero, and reads the current emission rate directly from the staking contract (2,000,000 VVV/year at the latest snapshot). It is configured to index EmissionRateUpdated events, although no such event rows have been captured yet. The available public Base RPC prunes history before block 53,000,000. Current event rows cover the first 10,000-block backfill segment plus separate recent live windows; they are not a continuous history. Only 240 of the 1,606 VVV rows currently have repaired block timestamps; the Decision Desk labels the rest as block-time-pending while incremental repair runs. The zero-address balance snapshot is an all-time cumulative sink-balance measure and is separate from the partial event history.
 
-The Render collector indexes the Foundation-linked burn multi-sig ATA, distinguishes SPL Burn/BurnChecked instructions from ordinary account movements, and pages historical signatures. It does not claim to cover every BME or dispersed-burn path. The Foundation dashboard describes a broader burn-and-mint equilibrium, including operator emissions.
+The Render collector has recorded 7 verified SPL Burn/BurnChecked instructions totaling 699.28783466 RENDER from the Foundation-linked burn multi-sig ATA. It distinguishes these instructions from ordinary account movements and pages historical signatures. This is still only a partial account-level sample, not the complete BME or dispersed-burn ledger. The Foundation dashboard describes a broader burn-and-mint equilibrium, including operator emissions.
 
 **Holder cashflow claims: 0.** Burns, staking balances, emissions, reserves and protocol-level revenue are not evidence of cash paid to token holders.
 
@@ -63,16 +63,23 @@ All 48 protocol-level observations across the five mapped protocols are marked `
 
 ## Freshness and operational audit
 
-At the 15:55 UTC snapshot:
+At the 16:20 UTC snapshot:
 
-- Agent loop: scheduled every 5 minutes; latest run completed 15:55:06 and was correctly marked **partial** because some provider coverage was incomplete.
-- Spot price/spread: latest stored snapshot 15:50 UTC; only 18/19 eligible verified assets matched.
+- Agent loop: scheduled every 5 minutes; latest run completed 16:20 UTC and was marked **partial** only because Crypto.com matched 18 of 19 eligible verified assets. The token-economics provider completed successfully.
+- Spot price/spread: latest stored snapshot 15:50 UTC; 18/19 eligible verified assets matched.
 - 24h volume/change: latest stored snapshots were materially older than spot price/spread.
 - Binance Futures: latest observations around 13:10 UTC; 12-hour refresh gate.
 - Protocol fundamentals: latest around 14:45 UTC; freshness gate skipped a new fetch.
-- News: latest published item around 14:28 UTC. The latest RSS poll saw 62 feed items but inserted 0 new unique headlines.
-- Decision briefs: latest stored brief around 15:05 UTC; hourly refresh gate.
+- News: 67 stored items across two RSS sources; latest published item around 16:10 UTC.
+- Decision briefs: 845 stored briefs across 27 assets; latest stored brief around 16:05 UTC.
 - Provider telemetry: per-provider run rows and provider-health metadata are now recorded. “Skipped” means a freshness gate prevented a fetch; it is not a successful fresh fetch.
+
+## Deployment status
+
+- Supabase collector: `atlas-token-economics` v18 deployed; VVV event timestamp repair is incremental and rate-limited.
+- Agent loop: `atlas-agent-loop` v30 deployed, scheduled every 5 minutes.
+- Vercel Decision Desk: production alias `atlas-meta-scout.vercel.app` is active on the latest READY deployment. Existing access protection remains enabled.
+- Provider telemetry labels write counts as upserts, not necessarily newly inserted rows.
 
 ## Improvements required
 
