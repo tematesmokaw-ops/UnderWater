@@ -188,7 +188,7 @@ Deno.serve(async (req: Request) => {
     }
 
     // Venice: exact Base ERC-20 total supply and balance held by its documented staking contract.
-    if (verified.has("vvv") && (due("vvv-platform-buy-burn", "vvv_total_supply_onchain") || due("vvv-staking-emissions", "vvv_staking_contract_balance_onchain") || due("vvv-platform-buy-burn", "vvv_zero_address_burn_sink_balance_onchain"))) {
+    if (verified.has("vvv") && (due("vvv-platform-buy-burn", "vvv_total_supply_onchain") || due("vvv-staking-emissions", "vvv_staking_contract_balance_onchain") || due("vvv-platform-buy-burn", "vvv_zero_address_burn_sink_balance_onchain") || due("vvv-staking-emissions", "vvv_emission_rate_per_second_onchain"))) {
       try {
         const token = "0xacfe6019ed1a7dc6f7b508c02d1b04ec88cc21bf";
         const staking = "0x321b7ff75154472b18edb199033ff4d116f340ff";
