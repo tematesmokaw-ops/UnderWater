@@ -320,7 +320,7 @@ Deno.serve(async (req: Request) => {
             const hex = "0x" + Number(row.block_height).toString(16), blockTime = blockTimes.get(hex.toLowerCase());
             return blockTime ? { ...row, observed_at: blockTime, payload: { ...(row.payload || {}), block_timestamp: blockTime, collected_at: row.payload?.collected_at || now } } : null;
           }).filter(Boolean);
-          if (repaired.length) eventsWritten += await dbUpsertEvents(repaired as Record<string, unknown>[]);
+          if (repaired.length) await dbUpsertEvents(repaired as Record<string, unknown>[]);
         }
       } catch (e) { warnings.push("VVV timestamp repair: " + String((e as Error).message || e)); }
     }
@@ -335,8 +335,12 @@ Deno.serve(async (req: Request) => {
         const latestBlock = Number(BigInt(await rpcCallFallback([baseUrl, "https://base.api.onfinality.io/public", "https://base.nodely.dev", "https://mainnet.base.org"], "eth_blockNumber", [])));
         const state = await readSyncState("vvv-burns-backfill");
         const startBlock = state?.last_block !== null && state?.last_block !== undefined ? Number(state.last_block) + 1 : 53000000;
-        const backfillEnd = Math.min(latestBlock, startBlock + 9999), liveStart = Math.max(53000000, latestBlock - 3999);
-        const ranges = startBlock <= backfillEnd ? [[startBlock, backfillEnd], [liveStart, latestBlock]] : [[liveStart, latestBlock]];
+        const lastBackfillAt = Date.parse(state?.metadata?.last_backfill_at || "1970-01-01T00:00:00Z");
+        const backfillDue = !Number.isFinite(lastBackfillAt) || Date.parse(now) - lastBackfillAt >= 15 * 60 * 1000;
+        const backfillEnd = Math.min(latestBlock, startBlock + 9999), liveStart = Math.max(53000000, latestBlock - 999);
+        const ranges: number[][] = [];
+        if (backfillDue && startBlock <= backfillEnd) ranges.push([startBlock, backfillEnd]);
+        ranges.push([liveStart, latestBlock]);
         const seenLogs = new Map<string, any>();
         for (const [from, to] of ranges) {
           const [burnLogs, mintLogs, emissionLogs] = await Promise.all([
@@ -377,11 +381,13 @@ Deno.serve(async (req: Request) => {
               supply_effect: isBurn ? "zero_address_burn_sink_transfer" : "mint", zero_address: "0x0000000000000000000000000000000000000000" },
             payload: { from, to, raw_amount: log.data, block_hash: log.blockHash, block_timestamp: blockTimes.get(String(log.blockNumber).toLowerCase()) || null, collected_at: now } });
         }
-        if (startBlock <= backfillEnd) await saveSyncState({ collector_key: "vvv-burns-backfill", asset_id: "vvv", last_block: backfillEnd,
+        if (backfillDue && startBlock <= backfillEnd) await saveSyncState({ collector_key: "vvv-burns-backfill", asset_id: "vvv", last_block: backfillEnd,
           cursor_value: null, updated_at: now, metadata: { start_block: 53000000, last_range_from: startBlock, last_range_to: backfillEnd,
-            latest_block_seen: latestBlock, backfill_complete: backfillEnd >= latestBlock } });
-        else if (!state) await saveSyncState({ collector_key: "vvv-burns-backfill", asset_id: "vvv", last_block: latestBlock,
-          cursor_value: null, updated_at: now, metadata: { start_block: 25000000, latest_block_seen: latestBlock, backfill_complete: true } });
+            last_backfill_at: now, latest_block_seen: latestBlock, backfill_complete: backfillEnd >= latestBlock } });
+        else if (state) await saveSyncState({ collector_key: "vvv-burns-backfill", asset_id: "vvv", last_block: state.last_block,
+          cursor_value: null, updated_at: now, metadata: { ...(state.metadata || {}), latest_block_seen: latestBlock } });
+        else await saveSyncState({ collector_key: "vvv-burns-backfill", asset_id: "vvv", last_block: 53000000,
+          cursor_value: null, updated_at: now, metadata: { start_block: 53000000, latest_block_seen: latestBlock, backfill_complete: false } });
         sources.push("Base VVV Transfer-to-zero event history");
       } catch (e) { warnings.push("VVV burn event history: " + String((e as Error).message || e)); }
     }
