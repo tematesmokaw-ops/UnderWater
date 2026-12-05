@@ -1,5 +1,5 @@
 {
-  "cleanUrls": true,
+  "cleanUrls": false,
   "trailingSlash": false,
   "functions": {
     "api/cron.js": {
@@ -16,6 +16,20 @@
     {
       "path": "/api/cron",
       "schedule": "15 6 * * *"
+    }
+  ],
+  "rewrites": [
+    {
+      "source": "/decision",
+      "destination": "/decision.html"
+    },
+    {
+      "source": "/lookup",
+      "destination": "/lookup.html"
+    },
+    {
+      "source": "/decisions",
+      "destination": "/decisions.html"
     }
   ]
 }
