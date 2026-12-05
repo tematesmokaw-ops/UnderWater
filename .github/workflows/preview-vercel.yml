@@ -1,0 +1,89 @@
+name: ATLAS Preview Tests
+on:
+  push:
+    branches: [agent-research-loop]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: atlas-preview-tests
+  cancel-in-progress: true
+
+jobs:
+  preview-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Validate server JavaScript
+        run: |
+          node --check api/decision-brief.js
+          node --check api/decision-terminal.js
+          node --check api/market.js
+          node --check api/cron.js
+
+      - name: Validate inline browser scripts
+        run: |
+          node <<'NODE'
+          const fs=require('node:fs'),vm=require('node:vm');
+          for(const file of ['index.html','decisions.html','decision.html']){
+            const html=fs.readFileSync(file,'utf8');
+            const scripts=[...html.matchAll(/<script(?:\\s[^>]*)?>([\\s\\S]*?)<\\/script>/gi)];
+            for(const [i,m] of scripts.entries()) new vm.Script(m[1],{filename:file+':script-'+i});
+            console.log(file+': '+scripts.length+' inline script(s) parsed');
+          }
+          NODE
+
+      - name: Install pinned Vercel CLI and browser test dependency
+        run: |
+          npm install --global vercel@68.6.0
+          npm install --no-save playwright@1.56.1
+
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Deploy preview (not production)
+        id: deploy
+        run: |
+          set -euo pipefail
+          url="$(vercel deploy --yes --scope tematesmokaw-4732)"
+          case "$url" in https://*.vercel.app) ;; *) echo "::error::Unexpected preview URL: $url"; exit 1;; esac
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: team_ZX0zznzKa0hov8WM9AVDbPxF
+          VERCEL_PROJECT_ID: prj_14N5gga616RG3f0SQwU8biK6oH2V
+
+      - name: Browser smoke tests
+        env:
+          BASE_URL: ${{ steps.deploy.outputs.url }}
+        run: |
+          node --input-type=module <<'NODE'
+          import { chromium } from 'playwright';
+          const browser = await chromium.launch({headless:true});
+          const page = await browser.newPage();
+          const failures=[];
+          page.on('pageerror', e => failures.push(e.message));
+          try {
+            const desk = await page.goto(process.env.BASE_URL+'/decisions.html',{waitUntil:'domcontentloaded'});
+            if(!desk?.ok()) throw new Error('Decision Desk page did not return HTTP 200');
+            await page.waitForFunction(()=>document.querySelector('#status')?.textContent.includes('Decision data loaded'),{timeout:20000});
+            await page.waitForSelector('#rows tr[data-i]',{timeout:20000});
+            await page.locator('#rows tr[data-i]').first().click();
+            await page.waitForFunction(()=>document.querySelector('#detail')?.textContent.includes('Why this verdict?'),{timeout:5000});
+            await page.getByRole('button',{name:'REFRESH DECISIONS'}).click();
+            await page.waitForFunction(()=>document.querySelector('#status')?.textContent.includes('Decision data loaded'),{timeout:20000});
+
+            const home = await page.goto(process.env.BASE_URL+'/',{waitUntil:'domcontentloaded'});
+            if(!home?.ok()) throw new Error('Main console did not return HTTP 200');
+            await page.locator('button.tab[data-tab="technology"]').click();
+            await page.waitForFunction(()=>!document.querySelector('#technology')?.classList.contains('hide'));
+            if(!document.querySelector('#overview')?.classList.contains('hide')) throw new Error('Main console tab did not switch away from overview');
+            if(failures.length) throw new Error('Browser errors: '+failures.join(' | '));
+            console.log('PASS: decision page loads, API data renders, row details open, refresh works, and main console tab navigation works.');
+          } finally { await browser.close(); }
+          NODE
