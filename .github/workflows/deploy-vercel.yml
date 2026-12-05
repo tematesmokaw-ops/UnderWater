@@ -54,7 +54,9 @@ jobs:
           vercel curl "$BASE_URL/api/decision-brief" > /tmp/atlas-decision.json
           node -e "const d=require('/tmp/atlas-decision.json'); if(!d.configured || !Array.isArray(d.briefs) || d.briefs.length < 1 || d.governance?.live_execution_enabled !== false || d.governance?.order_submission_enabled !== false) process.exit(1); console.log('PASS: production Decision Desk and live read-only API verified; briefs='+d.briefs.length);"
           vercel curl "$BASE_URL/api/lookup" -X POST -H "Content-Type: application/json" -d '{"q":"0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48","type":"token"}' > /tmp/atlas-lookup-api.json
-          node -e "const d=require('/tmp/atlas-lookup-api.json'); if(!d.ok || d.kind !== 'token' || d.token?.symbol !== 'USDC' || !d.security?.available || !Number.isFinite(d.market?.price_usd)) process.exit(1); console.log('PASS: production Quick Lookup token API returns live USDC market and GoPlus security data');"
+          node -e "const d=require('/tmp/atlas-lookup-api.json'); if(!d.ok || d.kind !== 'token' || d.token?.symbol !== 'USDC' || !d.security?.available || !Number.isFinite(d.market?.price_usd) || d.protocol?.matched !== false) process.exit(1); console.log('PASS: USDC token lookup does not inherit unrelated protocol economics');"
+          vercel curl "$BASE_URL/api/lookup" -X POST -H "Content-Type: application/json" -d '{"q":"0x514910771AF9Ca656af840dff83E8264EcF986CA","type":"token"}' > /tmp/atlas-link.json
+          node -e "const d=require('/tmp/atlas-link.json'); if(!d.ok || d.kind !== 'token' || d.token?.symbol !== 'LINK' || !d.protocol?.matched || d.protocol.name !== 'Chainlink' || !Number.isFinite(d.protocol.fees_7d_usd)) process.exit(1); console.log('PASS: exact LINK contract maps to Chainlink 7d fees and separate revenue fields');"
           vercel curl "$BASE_URL/api/lookup" -X POST -H "Content-Type: application/json" -d '{"q":"0xa1606E03121b94e73dE7338b32C2b1f42986F91e","type":"wallet","chain":"ethereum"}' > /tmp/atlas-wallet-api.json
           node -e "const d=require('/tmp/atlas-wallet-api.json'); if(!d.ok || d.kind !== 'wallet' || !(d.transactions_sampled > 0)) process.exit(1); console.log('PASS: production Quick Lookup wallet API returns indexed EVM activity');"
           vercel curl "$BASE_URL/api/decision-terminal" > /tmp/atlas-decision-terminal.json
@@ -78,6 +80,7 @@ jobs:
           const decisionData = JSON.parse(fs.readFileSync('/tmp/atlas-decision-terminal.json', 'utf8'));
           if (!decisionData.decisions || decisionData.decisions.length === 0) throw new Error('Decision API returned zero assets');
           const tokenData = JSON.parse(fs.readFileSync('/tmp/atlas-lookup-api.json', 'utf8'));
+          const linkData = JSON.parse(fs.readFileSync('/tmp/atlas-link.json', 'utf8'));
           const walletData = JSON.parse(fs.readFileSync('/tmp/atlas-wallet-api.json', 'utf8'));
           const json = (res, data) => { res.writeHead(200, {'content-type':'application/json'}); res.end(JSON.stringify(data)); };
           const server = http.createServer((req, res) => {
@@ -88,7 +91,7 @@ jobs:
             if (req.method === 'POST' && req.url.startsWith('/api/lookup')) {
               let body=''; req.on('data', chunk => body += chunk); req.on('end', () => {
                 let input={}; try { input=JSON.parse(body); } catch {}
-                json(res, input.type === 'wallet' ? walletData : tokenData);
+                json(res, input.type === 'wallet' ? walletData : (String(input.q||'').toLowerCase()==='0x514910771af9ca656af840dff83e8264ecf986ca' ? linkData : tokenData));
               }); return;
             }
             if (req.url.startsWith('/api/market')) return json(res, {configured:false,error:'browser test stub',data:[],count:0});
@@ -142,8 +145,13 @@ jobs:
             await page.locator('#chain').selectOption('ethereum');
             await page.locator('#go').click();
             await page.waitForFunction(()=>document.getElementById('kind')?.textContent.includes('WALLET'),null,{timeout:10000});
+            await page.locator('#type').selectOption('token');
+            await page.locator('#query').fill('0x514910771AF9Ca656af840dff83E8264EcF986CA');
+            await page.locator('#go').click();
+            await page.waitForFunction(()=>document.getElementById('headline')?.textContent.includes('LINK'),null,{timeout:10000});
+            await page.waitForFunction(()=>document.getElementById('fundamentals')?.textContent.includes('Chainlink') && document.getElementById('fundamentals')?.textContent.includes('Holders revenue'),null,{timeout:10000});
             if(errors.length)throw new Error('Browser JavaScript errors: '+errors.join(' | '));
-            console.log('PASS: staged HTML in Chromium — all main tabs, Decision Terminal detail, token lookup and wallet lookup');
+            console.log('PASS: staged HTML in Chromium — all main tabs, Decision Terminal detail, USDC non-match, LINK protocol attribution, wallet lookup');
             await browser.close(); server.close();
           })().catch(error=>{console.error(error);server.close();process.exit(1);});
           NODE
