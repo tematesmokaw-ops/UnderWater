@@ -66,7 +66,7 @@ jobs:
           VERCEL_PROJECT_ID: prj_14N5gga616RG3f0SQwU8biK6oH2V
         run: |
           set -euo pipefail
-          vercel curl "$BASE_URL/decisions.html" > /tmp/atlas-decisions.html
+          vercel curl "$BASE_URL/decisions" > /tmp/atlas-decisions.html
           grep -q "DECISION DESK" /tmp/atlas-decisions.html
           vercel curl "$BASE_URL/api/decision-brief" > /tmp/atlas-decision.json
           node -e "const d=require('/tmp/atlas-decision.json'); if(!d.configured || !Array.isArray(d.briefs) || d.briefs.length < 1 || !d.governance || d.governance.live_execution_enabled !== false) process.exit(1); console.log('PASS: protected preview serves Decision Desk and live read-only API data; briefs='+d.briefs.length);"
@@ -94,7 +94,7 @@ jobs:
           const browser=await chromium.launch({headless:true}),page=await browser.newPage(),errors=[];
           page.on('pageerror',e=>errors.push(e.message));
           try{
-            const desk=await page.goto('http://127.0.0.1:4173/decisions.html',{waitUntil:'domcontentloaded'});
+            const desk=await page.goto('http://127.0.0.1:4173/decisions',{waitUntil:'domcontentloaded'});
             if(!desk?.ok())throw new Error('Decision Desk fixture did not load');
             await page.waitForFunction(()=>document.querySelector('#status')?.textContent.includes('Decision data loaded'));
             await page.waitForSelector('#rows tr[data-i]');
