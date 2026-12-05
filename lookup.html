@@ -68,7 +68,7 @@ function showToken(d){
 function showWallet(d){
   $("kind").textContent="WALLET ADDRESS · "+d.chain;
   $("headline").textContent="Read-only wallet activity";
-  $("summary").textContent=d.address+" · No wallet connection, signature request or transaction was made.";
+  $("summary").textContent=d.address+" · No wallet connection, signature request or transaction was made. "+(d.coverage||"")+" "+Object.values(d.provider_errors||{}).filter(Boolean).join(" · ");
   $("walletStats").innerHTML=stat("Native balance",val(d.native_balance)+" "+(d.native_symbol||""))+stat("Recent tx sample",d.transactions_sampled)+stat("Active days in sample",d.active_days_in_sample)+stat("Latest activity",d.latest_transaction?new Date(d.latest_transaction).toLocaleString():"Unavailable");
   $("walletTokens").innerHTML=(d.token_balances||[]).length?'<div class="rows">'+d.token_balances.map(t=>item((t.symbol||t.name||"Token"),t.balance||t.amount||"—")).join("")+'</div>':'<p class="muted">No token balances returned in the explorer/RPC sample.</p>';
   $("walletDays").innerHTML=list(d.activity_dates||[]);
