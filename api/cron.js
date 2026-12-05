@@ -120,6 +120,58 @@ async function gpuPrices(rows) {
   return {offers:offers.length,price_groups:groups.size,updated_at:data.updated_at||null};
 }
 
+const FUNDAMENTAL_PROTOCOLS = [
+  {asset_id:"link",symbol:"LINK",name:"Chainlink",slug:"chainlink",relationship:"Chainlink project-level fees/revenue; do not assume all revenue accrues to LINK holders."},
+  {asset_id:"near",symbol:"NEAR",name:"NEAR Protocol",slug:"near-protocol",relationship:"NEAR Protocol combined metrics; includes NEAR Intents and Near Perps. Review methodology before attributing to NEAR token."},
+  {asset_id:"render",symbol:"RENDER",name:"Render Network BME",slug:"render-network-bme",relationship:"Current Solana RENDER Burn-Mint Equilibrium model; excludes legacy Ethereum RNDR. Includes OTOY service fees and on-chain burns as defined by DeFiLlama."},
+  {asset_id:"vvv",symbol:"VVV",name:"Venice",slug:"venice",relationship:"Venice on-chain buy-and-burn only; excludes off-chain subscriptions, API and credit/DIEM revenue."}
+];
+async function defiFundamentals(rows) {
+  const safeJson = async url => {
+    try { return await get(url).then(r=>r.json()); }
+    catch(e) { return {__error:String(e.message||e)}; }
+  };
+  const results = await Promise.all(FUNDAMENTAL_PROTOCOLS.map(async p => {
+    const [protocol,fees,revenue,holders] = await Promise.all([
+      safeJson("https://api.llama.fi/protocol/"+p.slug),
+      safeJson("https://api.llama.fi/summary/fees/"+p.slug+"?dataType=dailyFees"),
+      safeJson("https://api.llama.fi/summary/fees/"+p.slug+"?dataType=dailyRevenue"),
+      safeJson("https://api.llama.fi/summary/fees/"+p.slug+"?dataType=dailyHoldersRevenue")
+    ]);
+    const observedAt = new Date().toISOString();
+    const latestTvl = Array.isArray(protocol?.tvl) ? protocol.tvl.at(-1) : null;
+    const tvl = Number(latestTvl?.totalLiquidityUSD);
+    const metrics = [
+      ["protocol_tvl_usd",Number.isFinite(tvl)?tvl:null,"USD","latest protocol TVL"],
+      ["protocol_fees_24h_usd",Number(fees?.total24h),"USD","dailyFees / rolling 24h"],
+      ["protocol_fees_7d_usd",Number(fees?.total7d),"USD","dailyFees / rolling 7d"],
+      ["protocol_fees_30d_usd",Number(fees?.total30d),"USD","dailyFees / rolling 30d"],
+      ["protocol_revenue_24h_usd",Number(revenue?.total24h),"USD","dailyRevenue / rolling 24h"],
+      ["protocol_revenue_7d_usd",Number(revenue?.total7d),"USD","dailyRevenue / rolling 7d"],
+      ["protocol_revenue_30d_usd",Number(revenue?.total30d),"USD","dailyRevenue / rolling 30d"],
+      ["protocol_holders_revenue_24h_usd",Number(holders?.total24h),"USD","dailyHoldersRevenue / rolling 24h"],
+      ["protocol_holders_revenue_7d_usd",Number(holders?.total7d),"USD","dailyHoldersRevenue / rolling 7d"],
+      ["protocol_holders_revenue_30d_usd",Number(holders?.total30d),"USD","dailyHoldersRevenue / rolling 30d"]
+    ];
+    let written=0;
+    for(const [metric,value,unit,window] of metrics) {
+      if(value===null||!Number.isFinite(value)) continue;
+      rows.push({
+        asset_id:p.asset_id,source:"DefiLlama",metric,observed_at:observedAt,value,unit,
+        source_url:metric==="protocol_tvl_usd"?"https://api.llama.fi/protocol/"+p.slug:"https://api.llama.fi/summary/fees/"+p.slug,
+        methodology:"DeFiLlama public API. "+window+". Project-level metric, not proof of token-holder value capture. "+p.relationship,
+        quality_grade:"medium",stale_after_seconds:172800,is_derived:false,
+        coverage:{project:p.name,protocol_slug:p.slug,token_symbol:p.symbol,relationship:p.relationship,identity_status:"asset contract identity remains unverified"},
+        payload:{project:p.name,protocol_slug:p.slug,window,defillama_methodology:metric.includes("fees")?fees?.methodology:metric.includes("holders_revenue")?holders?.methodology:revenue?.methodology,project_relationship:p.relationship}
+      });
+      written++;
+    }
+    const errors=[protocol,fees,revenue,holders].filter(x=>x?.__error).map(x=>x.__error);
+    return {asset_id:p.asset_id,symbol:p.symbol,slug:p.slug,requests:4,rows_written:written,errors};
+  }));
+  return {protocols:FUNDAMENTAL_PROTOCOLS.length,requests:results.reduce((n,x)=>n+x.requests,0),rows_written:results.reduce((n,x)=>n+x.rows_written,0),results};
+}
+
 async function cryptoSpot(rows) {
   const base=process.env.SUPABASE_URL?.replace(/\/$/,"");
   const key=(process.env.SUPABASE_SERVICE_ROLE_KEY||process.env.SB_SECRET);
@@ -180,7 +232,7 @@ async function store(rows) {
 async function recordProviderRuns(status,rows,startedAt) {
   const base=process.env.SUPABASE_URL?.replace(/\/$/,"");
   const key=(process.env.SUPABASE_SERVICE_ROLE_KEY||process.env.SB_SECRET);
-  const providers={credit:["FRED",2],stablecoins:["DefiLlama",2],akash:["Akash",1],gpu_prices:["UnitedCompute",1],sec:["SEC",CIKS.length],crypto_spot:["Crypto.com",2]};
+  const providers={credit:["FRED",2],stablecoins:["DefiLlama",2],fundamentals:["DefiLlama",FUNDAMENTAL_PROTOCOLS.length*4],akash:["Akash",1],gpu_prices:["UnitedCompute",1],sec:["SEC",CIKS.length],crypto_spot:["Crypto.com",2]};
   const finishedAt=new Date().toISOString();
   const records=Object.entries(providers).map(([job,[provider,requests]])=>{
     const result=status[job];
@@ -188,7 +240,7 @@ async function recordProviderRuns(status,rows,startedAt) {
     const skipped=Boolean(result?.skipped);
     const state=error?(String(error).includes("429")?"rate_limited":"failed"):(skipped?"skipped":"success");
     return {provider,job_name:job,started_at:startedAt,finished_at:finishedAt,status:state,
-      requests_made:requests,rows_written:rows.filter(x=>x.source===provider).length,
+      requests_made:requests,rows_written:rows.filter(x=>x.source===provider && (job==="fundamentals"?String(x.metric).startsWith("protocol_"):job==="stablecoins"?String(x.metric).startsWith("stablecoin_"):true)).length,
       http_429_count:state==="rate_limited"?1:0,retry_count:0,error_summary:error,
       metadata:{result:result||null}};
   });
@@ -206,7 +258,7 @@ module.exports=async function handler(req,res) {
   if(req.headers.authorization!=="Bearer "+secret) return res.status(401).json({error:"Unauthorized"});
   if(!process.env.SUPABASE_URL||!(process.env.SUPABASE_SERVICE_ROLE_KEY||process.env.SB_SECRET)) return res.status(503).json({error:"Supabase is not configured"});
   const rows=[],status={},startedAt=new Date().toISOString();
-  const jobs=[["credit",()=>credit(rows)],["stablecoins",()=>stablecoins(rows)],["akash",()=>akash(rows)],["gpu_prices",()=>gpuPrices(rows)],["sec",()=>sec(rows)],["crypto_spot",()=>cryptoSpot(rows)]];
+  const jobs=[["credit",()=>credit(rows)],["stablecoins",()=>stablecoins(rows)],["fundamentals",()=>defiFundamentals(rows)],["akash",()=>akash(rows)],["gpu_prices",()=>gpuPrices(rows)],["sec",()=>sec(rows)],["crypto_spot",()=>cryptoSpot(rows)]];
   await Promise.all(jobs.map(async ([name,fn])=>{
     try { status[name]=await fn()||"ok"; }
     catch(e) { status[name]={error:String(e.message||e)}; }
@@ -217,5 +269,5 @@ module.exports=async function handler(req,res) {
   let providerRunsLogged=0,providerRunLogError=null;
   try { providerRunsLogged=await recordProviderRuns(status,rows,startedAt); }
   catch(e) { providerRunLogError=e.message; }
-  return res.status(200).json({ok:true,stored:rows.length,status,provider_runs_logged:providerRunsLogged,provider_run_log_error:providerRunLogError,retention_days:90,api_calls_budget:"2 FRED + 2 DefiLlama + 1 Akash + 1 United Compute + up to 4 SEC + 2 Crypto.com requests per daily run"});
+  return res.status(200).json({ok:true,stored:rows.length,status,provider_runs_logged:providerRunsLogged,provider_run_log_error:providerRunLogError,retention_days:90,api_calls_budget:"2 FRED + 2 stablecoin DefiLlama + 16 DeFiLlama protocol fundamentals + 1 Akash + 1 United Compute + up to 4 SEC + 2 Crypto.com requests per daily run"});
 };
