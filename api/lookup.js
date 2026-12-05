@@ -19,7 +19,7 @@ const n=x=>{const v=Number(x);return Number.isFinite(v)?v:null};
 function formatUnits(raw,decimals=18){if(raw==null)return null;try{const d=Math.min(36,Math.max(0,Number(decimals)||0)),s=BigInt(String(raw)).toString();if(!d)return s;const p=s.padStart(d+1,"0"),whole=p.slice(0,-d),frac=p.slice(-d).replace(/0+$/,"");return whole+(frac?"."+frac:"");}catch{return String(raw);}}
 const norm=s=>String(s||"").toLowerCase().replace(/[^a-z0-9]/g,"");
 const slug=s=>String(s||"").toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"").slice(0,70);
-const chainForDex=id=>({ethereum:"ethereum",base:"base",arbitrum:"arbitrum",optimism:"optimism",polygon:"polygon",avalanche:"avalanche",bsc:"bsc"}[String(id||"").toLowerCase()]||null);
+const chainForDex=id=>({ethereum:"ethereum",base:"base",arbitrum:"arbitrum",optimism:"optimism",polygon:"polygon",avalanche:"avalanche",solana:"solana"}[String(id||"").toLowerCase()]||null);
 function send(res,status,body){res.setHeader("Content-Type","application/json; charset=utf-8");res.setHeader("Cache-Control","private, no-store");return res.status(status).json(body);}
 async function walletEvm(address,chain){
   const base=chain.host;
