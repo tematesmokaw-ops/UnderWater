@@ -43,10 +43,30 @@ const rpcBatchCallFallback = async (urls: string[], requests: Record<string, unk
   }
   throw lastError || new Error("JSON-RPC batch unavailable");
 };
+const fetchBlockTimes = async (blockNumbers: string[], urls: string[]) => {
+  const blockTimes = new Map<string, string>();
+  const unique = [...new Set(blockNumbers.map(x => String(x).toLowerCase()))];
+  const chunks: string[][] = [];
+  for (let i = 0; i < unique.length; i += 100) chunks.push(unique.slice(i, i + 100));
+  for (let i = 0; i < chunks.length; i += 4) {
+    const results = await Promise.all(chunks.slice(i, i + 4).map(async chunk => {
+      const requests = chunk.map((hex, index) => ({ jsonrpc: "2.0", id: index + 1, method: "eth_getBlockByNumber", params: [hex, false] }));
+      try { return await rpcBatchCallFallback(urls, requests); } catch { return []; }
+    }));
+    for (let j = 0; j < results.length; j++) {
+      const chunk = chunks[i + j];
+      for (const item of results[j] || []) {
+        const hex = chunk[Number(item.id) - 1], timestamp = item.result?.timestamp;
+        if (hex && timestamp) blockTimes.set(hex, new Date(Number(BigInt(timestamp)) * 1000).toISOString());
+      }
+    }
+  }
+  return blockTimes;
+};
 const dbUpsertEvents = async (rows: Record<string, unknown>[]) => {
   if (!rows.length) return 0;
   const r = await fetch(SUPABASE_URL + "/rest/v1/atlas_token_economic_events?on_conflict=chain,tx_hash,event_index", {
-    method: "POST", headers: { ...headers(), "Content-Type": "application/json", Prefer: "resolution=ignore-duplicates,return=representation" }, body: JSON.stringify(rows), signal: timeout(12000)
+    method: "POST", headers: { ...headers(), "Content-Type": "application/json", Prefer: "resolution=merge-duplicates,return=representation" }, body: JSON.stringify(rows), signal: timeout(12000)
   });
   if (!r.ok) throw new Error("Event ledger write HTTP " + r.status + " " + (await r.text()).slice(0, 300));
   const inserted = await r.json(); return Array.isArray(inserted) ? inserted.length : 0;
@@ -287,6 +307,24 @@ Deno.serve(async (req: Request) => {
     }
 
 
+    // Repair historical VVV event timestamps from Base block headers; safe to rerun because event upserts are idempotent.
+    if (verified.has("vvv")) {
+      try {
+        const rpcUrls = ["https://rpc.nodeflare.app/base/public", "https://base.api.onfinality.io/public", "https://base.nodely.dev", "https://mainnet.base.org"];
+        const existing = await dbRead("atlas_token_economic_events?select=asset_id,mechanism_id,chain,event_type,tx_hash,event_index,block_height,observed_at,amount,unit,source,source_url,evidence_grade,methodology,coverage,payload&asset_id=eq.vvv&chain=eq.Base&limit=2000");
+        const needsRepair = (existing || []).filter((row: any) => !row.payload?.block_timestamp);
+        if (needsRepair.length) {
+          const blockNumbers = needsRepair.map((row: any) => "0x" + Number(row.block_height).toString(16));
+          const blockTimes = await fetchBlockTimes(blockNumbers, rpcUrls);
+          const repaired = needsRepair.map((row: any) => {
+            const hex = "0x" + Number(row.block_height).toString(16), blockTime = blockTimes.get(hex.toLowerCase());
+            return blockTime ? { ...row, observed_at: blockTime, payload: { ...(row.payload || {}), block_timestamp: blockTime, collected_at: row.payload?.collected_at || now } } : null;
+          }).filter(Boolean);
+          if (repaired.length) eventsWritten += await dbUpsertEvents(repaired as Record<string, unknown>[]);
+        }
+      } catch (e) { warnings.push("VVV timestamp repair: " + String((e as Error).message || e)); }
+    }
+
     // VVV burn event history: verified ERC-20 Transfer events sent to the zero address.
     if (verified.has("vvv")) {
       try {
@@ -298,7 +336,7 @@ Deno.serve(async (req: Request) => {
         const state = await readSyncState("vvv-burns-backfill");
         const startBlock = state?.last_block !== null && state?.last_block !== undefined ? Number(state.last_block) + 1 : 53000000;
         const backfillEnd = Math.min(latestBlock, startBlock + 9999), liveStart = Math.max(53000000, latestBlock - 3999);
-        const ranges = startBlock <= backfillEnd ? [[startBlock, backfillEnd], [liveStart, latestBlock], [66476171, 66480170]] : [[liveStart, latestBlock], [66476171, 66480170]];
+        const ranges = startBlock <= backfillEnd ? [[startBlock, backfillEnd], [liveStart, latestBlock]] : [[liveStart, latestBlock]];
         const seenLogs = new Map<string, any>();
         for (const [from, to] of ranges) {
           const [burnLogs, mintLogs, emissionLogs] = await Promise.all([
@@ -308,23 +346,8 @@ Deno.serve(async (req: Request) => {
           ]);
           for (const log of [...(burnLogs || []), ...(mintLogs || []), ...(emissionLogs || [])]) seenLogs.set(log.transactionHash + "|" + parseInt(log.logIndex, 16), log);
         }
-        const logs = [...seenLogs.values()], blockNums = [...new Set(logs.map((x: any) => String(x.blockNumber).toLowerCase()))], blockTimes = new Map<string, string>();
-        const rpcUrls = [baseUrl, "https://base.api.onfinality.io/public", "https://base.nodely.dev", "https://mainnet.base.org"];
-        const blockChunks: string[][] = [];
-        for (let i = 0; i < blockNums.length; i += 100) blockChunks.push(blockNums.slice(i, i + 100));
-        for (let i = 0; i < blockChunks.length; i += 4) {
-          const batchResults = await Promise.all(blockChunks.slice(i, i + 4).map(async (chunk) => {
-            const requests = chunk.map((hex, index) => ({ jsonrpc: "2.0", id: index + 1, method: "eth_getBlockByNumber", params: [hex, false] }));
-            try { return await rpcBatchCallFallback(rpcUrls, requests); } catch { return []; }
-          }));
-          for (let j = 0; j < batchResults.length; j++) {
-            const chunk = blockChunks[i + j];
-            for (const item of batchResults[j] || []) {
-              const hex = chunk[Number(item.id) - 1], timestamp = item.result?.timestamp;
-              if (hex && timestamp) blockTimes.set(hex, new Date(Number(BigInt(timestamp)) * 1000).toISOString());
-            }
-          }
-        }
+        const logs = [...seenLogs.values()], blockNums = [...new Set(logs.map((x: any) => String(x.blockNumber).toLowerCase()))];
+        const blockTimes = await fetchBlockTimes(blockNums, [baseUrl, "https://base.api.onfinality.io/public", "https://base.nodely.dev", "https://mainnet.base.org"]);
         for (const log of logs) {
           if (String(log.topics?.[0] || "").toLowerCase() === emissionTopic) {
             const rateRaw = BigInt(log.data || "0x0");
