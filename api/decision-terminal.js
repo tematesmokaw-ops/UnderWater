@@ -230,7 +230,7 @@ module.exports=async function handler(req,res){
     const ts=now();
     const decisions=assets.map(a=>{const d=decide(a,byAsset.get(a.asset_id)||[],ts);d.headline_leads=(newsByAsset.get(a.asset_id)||[]).slice(0,5);if(d.headline_leads.length)d.reasons.push("Headline matches found: "+d.headline_leads.length+". They are leads, not proof of cause.");return d;});
     const counts=decisions.reduce((a,d)=>(a[d.status]=(a[d.status]||0)+1,a),{});
-    return send(res,200,{configured:true,generated_at:new Date(ts).toISOString(),mode:"LIVE_PUBLIC_DATA_PAPER_ONLY",asset_count:assets.length,observation_count:observations.length+fundamentals.length,fundamental_observation_count:fundamentals.length,news_count:news.length,live_market_observation_count:liveMarket.observations.length,live_market_assets_count:assets.length-liveMarket.unavailable.length,market_provider:liveMarket,counts,decisions,
+    return send(res,200,{configured:true,generated_at:new Date(ts).toISOString(),mode:"LIVE_PUBLIC_DATA_PAPER_ONLY",asset_count:assets.length,observation_count:mergedObservations.size,fundamental_observation_count:fundamentals.length,volume_observation_count:volumeHistory.length,derivative_observation_count:derivativesHistory.length,news_count:news.length,live_market_observation_count:liveMarket.observations.length,live_market_assets_count:assets.length-liveMarket.unavailable.length,market_provider:liveMarket,counts,decisions,
       governance:{live_execution_enabled:false,signing_enabled:false,order_submission_enabled:false,reason:"Live execution is disabled. This terminal produces research decisions only."}});
   }catch(e){return send(res,502,{error:"Decision pipeline unavailable",detail:String(e.message||e),decisions:[]});}
 };
