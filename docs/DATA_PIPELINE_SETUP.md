@@ -50,7 +50,7 @@ This is one exchange, not consolidated market-wide derivatives coverage. Pair-sy
 
 ## Quick Lookup and wallet research
 
-Quick Lookup accepts a token contract/mint or wallet address. It uses public explorer/RPC endpoints where available, including Blockscout for supported EVM networks and public Solana RPC for Solana. Public endpoints can rate-limit and do not guarantee complete transaction history.
+Quick Lookup accepts a token contract/mint or wallet address. It uses public explorer/RPC endpoints where available, including Blockscout for supported EVM networks and public Solana RPC for Solana. Public endpoints can rate-limit and do not guarantee complete transaction history. For the curated exact-contract protocol mappings, Quick Lookup reads the same scheduled 12-hour `atlas_protocol_observations` history as the Decision Desk; it no longer calls DeFiLlama fundamentals live on every token search.
 
 Security screening and source verification are informational checks, not a substitute for an independent audit. A wallet lookup is on-demand analysis, not a persistent watchlist or a complete network-wide holder census. Distinct addresses in a bounded transfer sample are not unique people, active-user cohorts or retention. Explorer-labelled exchange transfers are not complete centralized-exchange flows or market-wide netflows. Holder counts are address counts, not customer or user counts. No private key, seed phrase, wallet signature or authenticated exchange account is required or accepted.
 
@@ -68,14 +68,13 @@ Unverified assets no longer receive symbol-only market quote attribution in the 
 
 ## Decision logic and limitations
 
-The Decision Terminal API exposes metric-level values, freshness, source, quality, 24h/7d historical comparisons and rule-based research flags. DeFiLlama rolling 30d totals are shown where available, but a full 30d snapshot-to-snapshot delta is not yet exposed. It can identify:
-- 7d protocol-fee/revenue acceleration while price is flat or negative;
-- 7d TVL contraction;
+The Decision Terminal API exposes token-level metric values, freshness, source, quality, historical comparisons and rule-based research flags. Protocol-level fees, revenue, holders revenue and TVL are displayed in a separate context panel with scheduled snapshot history; they are excluded from token-level scoring unless a direct token mechanism is independently evidenced and recorded. It can identify:
 - subdued normalized funding combined with spot-volume growth exceeding perpetual-volume growth;
 - low funding plus open-interest contraction;
-- open interest rising while spot price falls.
+- open interest rising while spot price falls;
+- changes in associated protocol activity as context, without implying token-holder cash flow.
 
-These are research flags, not trade recommendations. Historical 7d comparisons require sufficient retained snapshots; until then the UI reports that the comparison is building. Headline matches are not causal attribution. Exchange flows, large-holder labels, wallet retention, unlock schedules and emissions are not yet comprehensively ingested across all assets; missing values must remain visibly missing.
+These are research flags, not trade recommendations. Protocol snapshot-to-snapshot changes require at least two scheduled observations; until then the UI shows the first snapshot without inventing a trend. Headline matches are not causal attribution. Exchange flows, large-holder labels, wallet retention, unlock schedules and emissions are not yet comprehensively ingested across all assets; missing values must remain visibly missing.
 
 ## Safety boundary
 
