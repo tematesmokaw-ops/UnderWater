@@ -28,9 +28,10 @@ const rpcCall = async (url: string, method: string, params: unknown[]) => {
 const dbUpsertEvents = async (rows: Record<string, unknown>[]) => {
   if (!rows.length) return 0;
   const r = await fetch(SUPABASE_URL + "/rest/v1/atlas_token_economic_events?on_conflict=chain,tx_hash,event_index", {
-    method: "POST", headers: { ...headers(), "Content-Type": "application/json", Prefer: "resolution=merge-duplicates,return=minimal" }, body: JSON.stringify(rows), signal: timeout(12000)
+    method: "POST", headers: { ...headers(), "Content-Type": "application/json", Prefer: "resolution=ignore-duplicates,return=representation" }, body: JSON.stringify(rows), signal: timeout(12000)
   });
-  if (!r.ok) throw new Error("Event ledger write HTTP " + r.status + " " + (await r.text()).slice(0, 300)); return rows.length;
+  if (!r.ok) throw new Error("Event ledger write HTTP " + r.status + " " + (await r.text()).slice(0, 300));
+  const inserted = await r.json(); return Array.isArray(inserted) ? inserted.length : 0;
 };
 const readSyncState = async (key: string) => {
   const rows = await dbRead("atlas_token_economic_sync_state?select=collector_key,asset_id,cursor_value,last_block,metadata&collector_key=eq." + encodeURIComponent(key) + "&limit=1"); return rows?.[0] || null;
