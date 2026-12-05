@@ -153,25 +153,33 @@ module.exports=async function handler(req,res){
     newsUrl.searchParams.set("published_at","gte."+new Date(now()-7*86400000).toISOString());
     newsUrl.searchParams.set("order","published_at.desc");
     newsUrl.searchParams.set("limit","200");
+    const fundUrl=new URL(base+"/rest/v1/atlas_observations");
+    fundUrl.searchParams.set("select","asset_id,source,metric,observed_at,value,unit,quality_grade,stale_after_seconds");
+    fundUrl.searchParams.set("metric","like.protocol_*");
+    fundUrl.searchParams.set("observed_at","gte."+new Date(now()-30*86400000).toISOString());
+    fundUrl.searchParams.set("order","observed_at.desc");
+    fundUrl.searchParams.set("limit","6000");
     const obsUrl=new URL(base+"/rest/v1/atlas_observations");
     obsUrl.searchParams.set("select","asset_id,source,metric,observed_at,value,unit,quality_grade,stale_after_seconds");
     obsUrl.searchParams.set("observed_at","gte."+new Date(now()-30*86400000).toISOString());
+    obsUrl.searchParams.set("metric","not.like.protocol_*");
     obsUrl.searchParams.set("order","observed_at.desc");
     obsUrl.searchParams.set("limit","2000");
     // Two bounded, batched reads; no per-token RPC calls.
-    const [ar,or,nr,tr]=await Promise.all([
+    const [ar,or,fr,nr,tr]=await Promise.all([
       fetch(assetsUrl,{headers,signal:timeout()}),
       fetch(obsUrl,{headers,signal:timeout()}),
+      fetch(fundUrl,{headers,signal:timeout()}),
       fetch(newsUrl,{headers,signal:timeout()}),
       fetch("https://api.crypto.com/exchange/v1/public/get-tickers",{headers:{Accept:"application/json"},signal:timeout()}).catch(()=>null)
     ]);
-    if(ar.status===429||or.status===429||nr.status===429){
-      const retry=ar.status===429?ar.headers.get("retry-after"):or.status===429?or.headers.get("retry-after"):nr.headers.get("retry-after");
+    if(ar.status===429||or.status===429||fr.status===429||nr.status===429){
+      const retry=ar.status===429?ar.headers.get("retry-after"):or.status===429?or.headers.get("retry-after"):fr.status===429?fr.headers.get("retry-after"):nr.headers.get("retry-after");
       if(retry)res.setHeader("Retry-After",retry);
       return send(res,429,{error:"Database rate limit reached; wait before retrying.",decisions:[]});
     }
-    if(!ar.ok||!or.ok||!nr.ok) return send(res,502,{error:"Research read failed",upstream_statuses:[ar.status,or.status,nr.status],decisions:[]});
-    const [assets,observations,news]=await Promise.all([ar.json(),or.json(),nr.json()]);
+    if(!ar.ok||!or.ok||!fr.ok||!nr.ok) return send(res,502,{error:"Research read failed",upstream_statuses:[ar.status,or.status,fr.status,nr.status],decisions:[]});
+    const [assets,observations,fundamentals,news]=await Promise.all([ar.json(),or.json(),fr.json(),nr.json()]);
     let liveMarket;
     if(!tr||!tr.ok) liveMarket={observations:[],unavailable:assets.map(a=>a.symbol),source:"Crypto.com",error:"Public ticker feed unavailable"};
     else {
@@ -181,13 +189,13 @@ module.exports=async function handler(req,res){
         :{observations:[],unavailable:assets.map(a=>a.symbol),source:"Crypto.com",error:"Invalid public ticker response"};
     }
     const byAsset=new Map();
-    for(const o of [...observations,...liveMarket.observations]){if(!o.asset_id)continue;if(!byAsset.has(o.asset_id))byAsset.set(o.asset_id,[]);byAsset.get(o.asset_id).push(o);}
+    for(const o of [...observations,...fundamentals,...liveMarket.observations]){if(!o.asset_id)continue;if(!byAsset.has(o.asset_id))byAsset.set(o.asset_id,[]);byAsset.get(o.asset_id).push(o);}
     const newsByAsset=new Map();
     for(const item of news){if(!item.asset_id)continue;if(!newsByAsset.has(item.asset_id))newsByAsset.set(item.asset_id,[]);newsByAsset.get(item.asset_id).push({source:item.source,title:item.title,url:item.url,published_at:item.published_at,category:item.category,sentiment:item.sentiment,relevance_score:item.relevance_score,classification:"headline match only; verify source and causality"});}
     const ts=now();
     const decisions=assets.map(a=>{const d=decide(a,byAsset.get(a.asset_id)||[],ts);d.headline_leads=(newsByAsset.get(a.asset_id)||[]).slice(0,5);if(d.headline_leads.length)d.reasons.push("Headline matches found: "+d.headline_leads.length+". They are leads, not proof of cause.");return d;});
     const counts=decisions.reduce((a,d)=>(a[d.status]=(a[d.status]||0)+1,a),{});
-    return send(res,200,{configured:true,generated_at:new Date(ts).toISOString(),mode:"LIVE_PUBLIC_DATA_PAPER_ONLY",asset_count:assets.length,observation_count:observations.length,news_count:news.length,live_market_observation_count:liveMarket.observations.length,live_market_assets_count:assets.length-liveMarket.unavailable.length,market_provider:liveMarket,counts,decisions,
+    return send(res,200,{configured:true,generated_at:new Date(ts).toISOString(),mode:"LIVE_PUBLIC_DATA_PAPER_ONLY",asset_count:assets.length,observation_count:observations.length+fundamentals.length,fundamental_observation_count:fundamentals.length,news_count:news.length,live_market_observation_count:liveMarket.observations.length,live_market_assets_count:assets.length-liveMarket.unavailable.length,market_provider:liveMarket,counts,decisions,
       governance:{live_execution_enabled:false,signing_enabled:false,order_submission_enabled:false,reason:"Live execution is disabled. This terminal produces research decisions only."}});
   }catch(e){return send(res,502,{error:"Decision pipeline unavailable",detail:String(e.message||e),decisions:[]});}
 };
