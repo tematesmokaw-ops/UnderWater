@@ -1,10 +1,10 @@
 const CHAINS = {
-  ethereum:{id:1,host:"https://eth.blockscout.com",label:"Ethereum"},
-  base:{id:8453,host:"https://base.blockscout.com",label:"Base"},
-  arbitrum:{id:42161,host:"https://arbitrum.blockscout.com",label:"Arbitrum"},
-  optimism:{id:10,host:"https://optimism.blockscout.com",label:"Optimism"},
-  polygon:{id:137,host:"https://polygon.blockscout.com",label:"Polygon"},
-  avalanche:{id:43114,host:"https://avalanche.blockscout.com",label:"Avalanche"},
+  ethereum:{id:1,host:"https://eth.blockscout.com",label:"Ethereum",native_symbol:"ETH"},
+  base:{id:8453,host:"https://base.blockscout.com",label:"Base",native_symbol:"ETH"},
+  arbitrum:{id:42161,host:"https://arbitrum.blockscout.com",label:"Arbitrum",native_symbol:"ETH"},
+  optimism:{id:10,host:"https://optimism.blockscout.com",label:"Optimism",native_symbol:"ETH"},
+  polygon:{id:137,host:"https://polygon.blockscout.com",label:"Polygon",native_symbol:"POL"},
+  avalanche:{id:43114,host:"https://avalanche.blockscout.com",label:"Avalanche",native_symbol:"AVAX"},
 };
 const timeout=ms=>AbortSignal.timeout(ms);
 async function get(url,ms=4500){
@@ -15,6 +15,7 @@ async function get(url,ms=4500){
 const safe=async(url,ms)=>{try{return await get(url,ms)}catch(e){return {__error:String(e.message||e)}}};
 const err=x=>x&&x.__error?x.__error:null;
 const n=x=>{const v=Number(x);return Number.isFinite(v)?v:null};
+function formatUnits(raw,decimals=18){if(raw==null)return null;try{const d=Math.min(36,Math.max(0,Number(decimals)||0)),s=BigInt(String(raw)).toString();if(!d)return s;const p=s.padStart(d+1,"0"),whole=p.slice(0,-d),frac=p.slice(-d).replace(/0+$/,"");return whole+(frac?"."+frac:"");}catch{return String(raw);}}
 const norm=s=>String(s||"").toLowerCase().replace(/[^a-z0-9]/g,"");
 const slug=s=>String(s||"").toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"").slice(0,70);
 const chainForDex=id=>({ethereum:"ethereum",base:"base",arbitrum:"arbitrum",optimism:"optimism",polygon:"polygon",avalanche:"avalanche",bsc:"bsc"}[String(id||"").toLowerCase()]||null);
@@ -23,7 +24,7 @@ async function walletEvm(address,chain){
   const base=chain.host;
   const [account,tx,transfers,tokens]=await Promise.all([
     safe(base+"/api/v2/addresses/"+address),
-    safe(base+"/api/v2/addresses/"+address+"/transactions?filter=to%20%7C%20from&limit=50"),
+    safe(base+"/api/v2/addresses/"+address+"/transactions"),
     safe(base+"/api/v2/addresses/"+address+"/token-transfers?type=ERC-20"),
     safe(base+"/api/v2/addresses/"+address+"/tokens?type=ERC-20")
   ]);
@@ -35,9 +36,9 @@ async function walletEvm(address,chain){
     const other=from===address.toLowerCase()?to:from;
     if(other)counterparties.set(other,(counterparties.get(other)||0)+1);
   }
-  const tokenBalances=Array.isArray(tokens?.items)?tokens.items.slice(0,20).map(x=>({symbol:x.token?.symbol,name:x.token?.name,balance:x.value,decimals:x.token?.decimals,token:x.token?.address_hash})): [];
+  const tokenBalances=Array.isArray(tokens?.items)?tokens.items.slice(0,20).map(x=>({symbol:x.token?.symbol,name:x.token?.name,balance:formatUnits(x.value,x.token?.decimals),decimals:x.token?.decimals,token:x.token?.address_hash})): [];
   return {
-    address,chain:chain.label,native_balance:account?.coin_balance??null,native_symbol:account?.coin_symbol||null,
+    address,chain:chain.label,native_balance:formatUnits(account?.coin_balance,18),native_symbol:chain.native_symbol||"ETH",
     transactions_sampled:items.length,active_days_in_sample:days.length,activity_dates:days,
     latest_transaction:items[0]?.timestamp||null,top_counterparties:[...counterparties].sort((a,b)=>b[1]-a[1]).slice(0,10).map(([address,transfers])=>({address,transfers})),
     token_balances:tokenBalances,
