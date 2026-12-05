@@ -81,6 +81,7 @@ jobs:
           import { createServer } from 'node:http';
           import { readFile } from 'node:fs/promises';
           const lookupFixture={ok:true,kind:'token',address:'0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48',analyzed_at:new Date().toISOString(),token:{name:'USD Coin',symbol:'USDC',chain:'ethereum',chain_name:'Ethereum'},market:{price_usd:1,liquidity_usd:1000000,fdv_usd:10000000,market_cap_usd:10000000,volume_24h_usd:500000,change_24h_pct:0.01,change_6h_pct:0.02,dex:'uniswap',pair:'https://dexscreener.com/ethereum/test',created_at:new Date().toISOString()},protocol:{matched:false,name:null,tvl_usd:null,fees_24h_usd:null,revenue_24h_usd:null,fees_30d_usd:null,revenue_30d_usd:null,warning:'Protocol-level values require exact match.'},holders:{sampled:2,total_supply:'1000000',top10_share_pct:15,top_holders:[],coverage:'Sample only.'},activity:{unique_addresses_24h_sample:3,unique_addresses_7d_sample:8,labelled_exchange_transfers_sample:0,labelled_exchange_in_sample:0,labelled_exchange_out_sample:0,coverage:'Sample only.'},derivatives:{funding_rate:0.0001,open_interest_usd:100000,open_interest_contracts:100000,open_interest_change_7d_pct:1},contract:{verified:true,match:'full_match',note:'Not an audit.'},development:{repository:'example/project',url:'https://github.com/example/project',stars:100,commits_30d:12},unlocks:{note:'No verified free unlock feed.'},evidence_gaps:['Wallet retention unavailable']};
+          const walletFixture={ok:true,kind:'wallet',address:'0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48',chain:'Ethereum',native_balance:'0',native_symbol:'ETH',transactions_sampled:50,active_days_in_sample:3,activity_dates:['2026-12-01','2026-12-02','2026-12-03'],latest_transaction:'2026-12-03T12:00:00Z',token_balances:[{symbol:'USDC',balance:'100'}],top_counterparties:[{address:'0x0000000000000000000000000000000000000001',transfers:2}],coverage:'Recent sample only.',provider_errors:{}};
           const fixture={
             configured:true,generated_at:new Date().toISOString(),
             briefs:[{asset_id:'link',as_of:new Date().toISOString(),regime:'RISK-OFF',verdict:'MARKET-LED DRAWDOWN',market_score:44,relative_return_24h:-2.2,btc_return_24h:-5,eth_return_24h:-4,asset_return_24h:-7.2,confidence:'low',reasons:['The asset decline broadly tracks BTC.'],catalysts:[],missing_evidence:['On-chain active-wallet trend']}],
@@ -90,7 +91,7 @@ jobs:
           };
           const server=createServer(async(req,res)=>{
             if(req.url?.startsWith('/api/decision-brief')){res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify(fixture));return;}
-            if(req.url?.startsWith('/api/lookup')){res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify(lookupFixture));return;}
+            if(req.url?.startsWith('/api/lookup')){let raw='';for await(const chunk of req)raw+=chunk;const body=JSON.parse(raw||'{}');res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify(body.type==='wallet'?walletFixture:lookupFixture));return;}
             const name=(req.url||'/').split('?')[0]==='/'?'index.html':(req.url||'').split('?')[0].slice(1);
             if(!['index.html','decisions.html','decision.html','lookup.html'].includes(name)){res.writeHead(404);res.end('Not found');return;}
             res.writeHead(200,{'content-type':'text/html; charset=utf-8'});res.end(await readFile(name));
@@ -119,7 +120,11 @@ jobs:
             await page.getByRole('button',{name:'ANALYSE'}).click();
             await page.waitForFunction(()=>document.querySelector('#headline')?.textContent.includes('USD Coin'));
             if(!document.querySelector('#activity')?.textContent.includes('Unique addresses'))throw new Error('Quick Lookup activity panel did not render');
+            await page.locator('#type').selectOption('wallet');
+            await page.getByRole('button',{name:'ANALYSE'}).click();
+            await page.waitForFunction(()=>!document.querySelector('#walletSections')?.classList.contains('hidden'));
+            if(!document.querySelector('#walletStats')?.textContent.includes('Recent tx sample'))throw new Error('Quick Lookup wallet results did not render');
             if(errors.length)throw new Error('Browser JS errors: '+errors.join(' | '));
-            console.log('PASS: Decision Desk render/drill-down/refresh, main tabs, and Quick Lookup token form/result rendering.');
+            console.log('PASS: Decision Desk render/drill-down/refresh, main tabs, and Quick Lookup token and wallet form/result rendering.');
           }finally{await browser.close();server.close();}
           NODE
