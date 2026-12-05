@@ -316,7 +316,8 @@ Deno.serve(async (req: Request) => {
         const existing = await dbRead("atlas_token_economic_events?select=asset_id,mechanism_id,chain,event_type,tx_hash,event_index,block_height,observed_at,amount,unit,source,source_url,evidence_grade,methodology,coverage,payload&asset_id=eq.vvv&chain=eq.Base&order=block_height.desc&limit=2000");
         const needsRepair = (existing || []).filter((row: any) => !row.payload?.block_timestamp);
         if (needsRepair.length) {
-          const blockNumbers = needsRepair.map((row: any) => "0x" + Number(row.block_height).toString(16));
+          const uniqueBlocks = [...new Set(needsRepair.map((row: any) => "0x" + Number(row.block_height).toString(16)))].sort((a, b) => Number(BigInt(a)) - Number(BigInt(b)));
+          const blockNumbers = [...uniqueBlocks.slice(0, 50), ...uniqueBlocks.slice(-50)];
           const blockTimes = await fetchBlockTimes(blockNumbers, rpcUrls);
           for (const [hex, time] of blockTimes) blockTimeCache.set(hex, time);
           const repaired = needsRepair.map((row: any) => {
