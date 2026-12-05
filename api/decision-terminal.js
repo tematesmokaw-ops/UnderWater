@@ -10,7 +10,7 @@ function groupMetric(metric){
   const m=String(metric||"").toLowerCase();
   if(/price|return|change_24h|change_pct|market_cap|volume|spread|depth|liquidity|order_book/.test(m)) return "market";
   if(/holder_concentration|top[0-9]+_holder|holder_balance_change|large_transfer|exchange.*flow|netflow|whale/.test(m)) return "supply";
-  if(/active_wallet|active_address|transaction|user|holder_count|retention|cohort/.test(m)) return "adoption";
+  if(/active_wallet|active_address|transaction|user|retention|cohort/.test(m)) return "adoption";
   if(/fee|revenue|tvl|protocol_volume|stablecoin|token_capture|buyback|staking_reward/.test(m)) return "economics";
   if(/commit|contributor|release|github|developer|integration|sdk/.test(m)) return "development";
   if(/unlock|circulating_supply|emission|supply|vesting|fdv/.test(m)) return "supply";
