@@ -88,7 +88,7 @@ async function tokenLookup(address){
   const transferItems=Array.isArray(transfers?.items)?transfers.items:[];
   const nowMs=Date.now(),active24=new Set(),active7d=new Set(),exchangeNet={in:0,out:0,count:0};
   const exchangeName=/binance|coinbase|kraken|okx|bybit|kucoin|bitfinex|crypto\.com|gate\.io|bitget/i;
-  const topTransfers=transferItems.slice(0,15).map(t=>({from:t.from?.hash,to:t.to?.hash,from_label:t.from?.name||null,to_label:t.to?.name||null,amount:formatUnits(t.total?.value,t.token?.decimals)??null,token:t.token?.symbol||token.symbol,timestamp:t.timestamp||null}));
+  const topTransfers=transferItems.slice(0,15).map(t=>({from:t.from?.hash,to:t.to?.hash,from_label:t.from?.name||null,to_label:t.to?.name||null,amount:formatUnits(t.total?.value,t.token?.decimals)??null,token:t.token?.symbol||token.symbol,timestamp:t.timestamp||null})).sort((a,b)=>(Number(b.amount)||0)-(Number(a.amount)||0));
   for(const t of transferItems){const when=Date.parse(t.timestamp||0),from=t.from?.hash,to=t.to?.hash;if(when>nowMs-86400000){if(from)active24.add(from);if(to)active24.add(to);}if(when>nowMs-7*86400000){if(from)active7d.add(from);if(to)active7d.add(to);}const fromEx=exchangeName.test(t.from?.name||""),toEx=exchangeName.test(t.to?.name||"");if(fromEx||toEx){const amount=n(formatUnits(t.total?.value,t.token?.decimals))||0;if(fromEx&&!toEx)exchangeNet.out+=amount;if(toEx&&!fromEx)exchangeNet.in+=amount;exchangeNet.count++;}}
   const top10Pct=totalSupply&&totalSupply>0?top10Raw/totalSupply*100:null;
   const repo=(repoSearch?.items||[]).find(x=>!x.fork)||null;
