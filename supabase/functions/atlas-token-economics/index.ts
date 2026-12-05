@@ -19,6 +19,34 @@ const dbWrite = async (rows: Record<string, unknown>[]) => {
   if (!r.ok) throw new Error("DB write HTTP " + r.status + " " + (await r.text()).slice(0, 300));
   return rows.length;
 };
+
+const rpcCall = async (url: string, method: string, params: unknown[]) => {
+  const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }), signal: timeout(12000) });
+  if (!r.ok) throw new Error(method + " RPC HTTP " + r.status);
+  const body = await r.json(); if (body.error) throw new Error(method + " RPC error " + JSON.stringify(body.error).slice(0, 300)); return body.result;
+};
+const dbUpsertEvents = async (rows: Record<string, unknown>[]) => {
+  if (!rows.length) return 0;
+  const r = await fetch(SUPABASE_URL + "/rest/v1/atlas_token_economic_events?on_conflict=chain,tx_hash,event_index", {
+    method: "POST", headers: { ...headers(), "Content-Type": "application/json", Prefer: "resolution=merge-duplicates,return=minimal" }, body: JSON.stringify(rows), signal: timeout(12000)
+  });
+  if (!r.ok) throw new Error("Event ledger write HTTP " + r.status + " " + (await r.text()).slice(0, 300)); return rows.length;
+};
+const readSyncState = async (key: string) => {
+  const rows = await dbRead("atlas_token_economic_sync_state?select=collector_key,asset_id,cursor_value,last_block,metadata&collector_key=eq." + encodeURIComponent(key) + "&limit=1"); return rows?.[0] || null;
+};
+const saveSyncState = async (row: Record<string, unknown>) => {
+  const r = await fetch(SUPABASE_URL + "/rest/v1/atlas_token_economic_sync_state?on_conflict=collector_key", {
+    method: "POST", headers: { ...headers(), "Content-Type": "application/json", Prefer: "resolution=merge-duplicates,return=minimal" }, body: JSON.stringify([row]), signal: timeout(12000)
+  });
+  if (!r.ok) throw new Error("Sync state write HTTP " + r.status + " " + (await r.text()).slice(0, 250));
+};
+const formatUnitsExact = (raw: bigint, decimals: number) => {
+  const base = 10n ** BigInt(decimals), whole = raw / base;
+  const fraction = (raw % base).toString().padStart(decimals, "0").replace(/0+$/, "");
+  return fraction ? whole.toString() + "." + fraction : whole.toString();
+};
+
 const parseAmount = (s: string) => {
   const m = s.replace(/,/g, "").match(/^([0-9]+(?:\.[0-9]+)?)([KMB])?$/i);
   if (!m) return null;
@@ -64,7 +92,12 @@ Deno.serve(async (req: Request) => {
       const t = last.get(mechanism + "|" + metric) || 0;
       return !t || Date.now() - t >= 12 * 60 * 60 * 1000;
     };
+    const dueWithin = (mechanism: string, metric: string, intervalMs: number) => {
+      const t = last.get(mechanism + "|" + metric) || 0; return !t || Date.now() - t >= intervalMs;
+    };
     const rows: any[] = [], warnings: string[] = [], sources: string[] = [];
+    const eventMap = new Map<string, any>();
+    const addEvent = (row: any) => eventMap.set(row.chain + "|" + row.tx_hash + "|" + row.event_index, row);
     const add = (row: any) => { if (due(row.mechanism_id, row.metric)) rows.push(row); };
 
     // Ethereum: exact base-fee burn from the latest finalized execution block.
@@ -85,6 +118,43 @@ Deno.serve(async (req: Request) => {
         "onchain_metric", now, Number(BigInt(block.number)), { block_hash: block.hash, block_timestamp: Number(BigInt(block.timestamp)) },
         { base_fee_per_gas_wei: block.baseFeePerGas, gas_used: block.gasUsed, block_number_hex: block.number }));
       sources.push("Ethereum JSON-RPC");
+    }
+
+
+    // Finalized Solana block fee evidence. Base-fee burn is intentionally a lower bound:
+    // transaction signatures are counted, but precompile signature verifications are not.
+    if (verified.has("sol") && dueWithin("sol-basefee-partial-burn", "sol_base_fee_burn_lower_bound_last_block", 4 * 60 * 1000)) {
+      try {
+        const slot = await rpcCall("https://api.mainnet-beta.solana.com", "getSlot", [{ commitment: "finalized" }]);
+        const block = await rpcCall("https://api.mainnet-beta.solana.com", "getBlock", [slot, {
+          commitment: "finalized", encoding: "json", transactionDetails: "full", rewards: false, maxSupportedTransactionVersion: 0
+        }]);
+        if (!block || !Array.isArray(block.transactions)) throw new Error("Finalized Solana block unavailable or omitted transactions");
+        let totalFees = 0n, signatureBaseFeeLowerBound = 0n, signatures = 0, failed = 0;
+        for (const tx of block.transactions) {
+          if (tx.meta?.fee !== undefined && tx.meta?.fee !== null) totalFees += BigInt(tx.meta.fee);
+          const count = Array.isArray(tx.transaction?.signatures) ? tx.transaction.signatures.length : 0;
+          signatures += count; signatureBaseFeeLowerBound += BigInt(count) * 5000n;
+          if (tx.meta?.err) failed++;
+        }
+        const burnLowerBound = signatureBaseFeeLowerBound / 2n;
+        const observedAt = block.blockTime ? new Date(Number(block.blockTime) * 1000).toISOString() : now;
+        const coverage = { network: "Solana mainnet", commitment: "finalized", slot, block_time: block.blockTime || null,
+          transaction_count: block.transactions.length, transaction_signature_count: signatures, failed_transactions: failed,
+          lamports_per_signature_assumption: 5000, precompile_signatures_included: false, interpretation: "base_fee_burn_lower_bound" };
+        const burnRow = metricRow("sol-basefee-partial-burn", "sol", "sol_base_fee_burn_lower_bound_last_block",
+          Number(burnLowerBound) / 1e9, "SOL", "Solana finalized JSON-RPC block", "https://api.mainnet-beta.solana.com",
+          "https://solana.com/developers/docs/core/fees/fee-structure",
+          "Lower-bound base-fee burn for one finalized block: 50% × 5,000 lamports × transaction signatures. Precompile signature-verification counts are not included, so this may understate the actual base-fee burn. Priority fees are not burned. Not a 24h total or holder cashflow.",
+          "onchain_metric", observedAt, Number(slot), coverage, { total_transactions: block.transactions.length });
+        burnRow.evidence_grade = "medium"; rows.push(burnRow);
+        rows.push(metricRow("sol-basefee-partial-burn", "sol", "sol_total_transaction_fees_last_block",
+          Number(totalFees) / 1e9, "SOL", "Solana finalized JSON-RPC block", "https://api.mainnet-beta.solana.com",
+          "https://solana.com/developers/docs/core/fees/fee-structure",
+          "Exact sum of transaction meta.fee values for this one finalized block. Includes base and priority fees; it is not all burned and is not holder cashflow.",
+          "onchain_metric", observedAt, Number(slot), coverage, { total_fees_lamports: totalFees.toString() }));
+        sources.push("Solana finalized block fee distribution");
+      } catch (e) { warnings.push("Solana fee snapshot: " + String((e as Error).message || e)); }
     }
 
     // Render Foundation's own burn-account token balance (Solana SPL account).
@@ -149,54 +219,8 @@ Deno.serve(async (req: Request) => {
       } catch (e) { warnings.push("VVV on-chain supply/staking: " + String((e as Error).message || e)); }
     }
 
-    // Render Foundation dashboard: official displayed burn and node-emission snapshots.
-    if (verified.has("render") && (due("render-bme-buy-burn", "render_latest_epoch_burn_dashboard") || due("render-bme-buy-burn", "render_cumulative_burned_dashboard"))) {
-      try {
-        const url = "https://stats.renderfoundation.com/";
-        const r = await fetch(url, { headers: { Accept: "text/html" }, signal: timeout() });
-        if (!r.ok) throw new Error("Render dashboard HTTP " + r.status);
-        const text = pageText(await r.text());
-        const epoch = text.match(/latest epoch burn\s+([0-9,.]+)\s*RENDER/i);
-        const cumulative = text.match(/cumulative burned to date\s+([0-9,.]+(?:\s*[KMB])?)/i);
-        const reward = text.match(/latest node operator reward\s+([0-9,.]+(?:\s*[KMB])?)\s*RENDER/i);
-        if (epoch) add(metricRow("render-bme-buy-burn", "render", "render_latest_epoch_burn_dashboard", parseAmount(epoch[1])!, "RENDER",
-          "Render Network Foundation dashboard", url, "https://framerusercontent.com/modules/assets/Wa2lC0JcjksdQEKLA1PAvTHXe3Y~o---EuM8cIAdZuUrwHjJw7JcrKvj9afAV9nk7wmVsbo.pdf",
-          "Official dashboard displayed latest epoch burn. A dashboard snapshot, not an independently reconstructed epoch ledger; not holder cashflow.", "official_dashboard_metric", now,
-          null, { network: "Solana RENDER", displayed_label: "Latest epoch burn" }, { displayed_value: epoch[1] }));
-        if (cumulative) add(metricRow("render-bme-buy-burn", "render", "render_cumulative_burned_dashboard", parseAmount(cumulative[1])!, "RENDER",
-          "Render Network Foundation dashboard", url, "https://framerusercontent.com/modules/assets/Wa2lC0JcjksdQEKLA1PAvTHXe3Y~o---EuM8cIAdZuUrwHjJw7JcrKvj9afAV9nk7wmVsbo.pdf",
-          "Official dashboard displayed cumulative RENDER burned. Snapshot of provider display; reconcile with underlying burn transactions before treating as audited accounting.", "official_dashboard_metric", now,
-          null, { network: "Solana RENDER", displayed_label: "Cumulative burned to date" }, { displayed_value: cumulative[1] }));
-        if (reward) add(metricRow("render-node-operator-emissions", "render", "render_latest_node_operator_reward_dashboard", parseAmount(reward[1])!, "RENDER",
-          "Render Network Foundation dashboard", url, "https://framerusercontent.com/modules/assets/Wa2lC0JcjksdQEKLA1PAvTHXe3Y~o---EuM8cIAdZuUrwHjJw7JcrKvj9afAV9nk7wmVsbo.pdf",
-          "Official dashboard displayed latest node-operator reward. This is operator compensation/emissions, not passive holder yield.", "official_dashboard_metric", now,
-          null, { network: "Solana RENDER", displayed_label: "Latest node operator reward" }, { displayed_value: reward[1] }));
-        if (!epoch && !cumulative && !reward) warnings.push("Render Foundation dashboard did not expose recognized burn/reward fields; no numeric observation written.");
-        sources.push("Render Foundation dashboard");
-      } catch (e) { warnings.push("Render dashboard: " + String((e as Error).message || e)); }
-    }
-
-    // Venice official token page: total burn and staking supply where server-rendered.
-    if (verified.has("vvv") && (due("vvv-platform-buy-burn", "vvv_total_burned_dashboard") || due("vvv-staking-emissions", "vvv_staked_supply_dashboard"))) {
-      try {
-        const url = "https://venice.ai/token";
-        const r = await fetch(url, { headers: { Accept: "text/html" }, signal: timeout() });
-        if (!r.ok) throw new Error("Venice token page HTTP " + r.status);
-        const text = pageText(await r.text());
-        const burn = text.match(/total\s+vvv\s+burned\s*\(all\s*time\)\s*([0-9,.]+\s*[KMB]?)/i);
-        const staked = text.match(/staked\s+([0-9,.]+\s*[KMB]?)\s*(?:VVV)?/i);
-        if (burn) add(metricRow("vvv-platform-buy-burn", "vvv", "vvv_total_burned_dashboard", parseAmount(burn[1].replace(/\s/g,""))!, "VVV",
-          "Venice official token dashboard", url, "https://venice.ai/blog/programmatic-vvv-buy-and-burn",
-          "Official Venice token dashboard displayed all-time VVV burned. Snapshot of the official display; the burn mechanism is supply reduction, not holder cash distribution.", "official_dashboard_metric", now,
-          null, { network: "Base", displayed_label: "Total VVV Burned (All Time)" }, { displayed_value: burn[1] }));
-        if (staked) add(metricRow("vvv-staking-emissions", "vvv", "vvv_staked_supply_dashboard", parseAmount(staked[1].replace(/\s/g,""))!, "VVV",
-          "Venice official token dashboard", url, "https://venice.ai/faqs/all",
-          "Official Venice token dashboard displayed staked VVV. This is locked/staked supply, not unique stakers or a guaranteed yield measure.", "official_dashboard_metric", now,
-          null, { network: "Base", displayed_label: "Staked" }, { displayed_value: staked[1] }));
-        if (!burn && !staked) warnings.push("Venice token page did not expose recognized burn/staking fields; no numeric observation written.");
-        sources.push("Venice official token dashboard");
-      } catch (e) { warnings.push("Venice token dashboard: " + String((e as Error).message || e)); }
-    }
+    // Client-rendered Render/Venice dashboard HTML is not parsed as numeric evidence.
+    // Transaction-level collectors below replace the brittle server-rendered page-text scrapers.
 
     // Chainlink economics page publishes rounded lower-bound display values; preserve that limitation.
     if (verified.has("link") && (due("link-payment-abstraction-reserve", "link_staked_display_lower_bound") || due("link-payment-abstraction-reserve", "link_reserve_display_lower_bound"))) {
@@ -220,8 +244,93 @@ Deno.serve(async (req: Request) => {
       } catch (e) { warnings.push("Chainlink economics page: " + String((e as Error).message || e)); }
     }
 
+
+    // VVV burn event history: verified ERC-20 Transfer events sent to the zero address.
+    if (verified.has("vvv")) {
+      try {
+        const token = "0xacfe6019ed1a7dc6f7b508c02d1b04ec88cc21bf", baseUrl = "https://mainnet.base.org";
+        const transferTopic = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
+        const zeroTopic = "0x0000000000000000000000000000000000000000000000000000000000000000";
+        const latestBlock = Number(BigInt(await rpcCall(baseUrl, "eth_blockNumber", [])));
+        const state = await readSyncState("vvv-burns-backfill");
+        const startBlock = state?.last_block !== null && state?.last_block !== undefined ? Number(state.last_block) + 1 : 25000000;
+        const backfillEnd = Math.min(latestBlock, startBlock + 4999), liveStart = Math.max(25000000, latestBlock - 19999);
+        const ranges = startBlock <= backfillEnd ? [[startBlock, backfillEnd], [liveStart, latestBlock]] : [[liveStart, latestBlock]];
+        const seenLogs = new Map<string, any>();
+        for (const [from, to] of ranges) {
+          const logs = await rpcCall(baseUrl, "eth_getLogs", [{ address: token, fromBlock: "0x" + from.toString(16), toBlock: "0x" + to.toString(16), topics: [transferTopic, null, zeroTopic] }]);
+          for (const log of logs || []) seenLogs.set(log.transactionHash + "|" + parseInt(log.logIndex, 16), log);
+        }
+        const logs = [...seenLogs.values()], blockNums = [...new Set(logs.map((x: any) => x.blockNumber))], blockTimes = new Map<string, string>();
+        await Promise.all(blockNums.map(async (hex: string) => {
+          try { const b = await rpcCall(baseUrl, "eth_getBlockByNumber", [hex, false]); if (b?.timestamp) blockTimes.set(hex, new Date(Number(BigInt(b.timestamp)) * 1000).toISOString()); } catch {}
+        }));
+        for (const log of logs) {
+          const from = "0x" + String(log.topics?.[1] || "").slice(-40), to = "0x" + String(log.topics?.[2] || "").slice(-40), raw = BigInt(log.data || "0x0");
+          if (to.toLowerCase() !== "0x0000000000000000000000000000000000000000" || raw <= 0n) continue;
+          addEvent({ asset_id: "vvv", mechanism_id: "vvv-platform-buy-burn", chain: "Base", event_type: "burn",
+            tx_hash: log.transactionHash, event_index: parseInt(log.logIndex, 16), block_height: Number(BigInt(log.blockNumber)),
+            observed_at: blockTimes.get(log.blockNumber) || now, amount: formatUnitsExact(raw, 18), unit: "VVV",
+            source: "Base JSON-RPC · VVV Transfer-to-zero event", source_url: baseUrl, evidence_grade: "high",
+            methodology: "Verified VVV ERC-20 Transfer event with recipient equal to the zero address. This is direct on-chain supply destruction; it does not represent cash paid to holders.",
+            coverage: { network: "Base", token_contract: token, event_signature: transferTopic, burn_destination: "0x0000000000000000000000000000000000000000" },
+            payload: { from, to, raw_amount: log.data, block_hash: log.blockHash } });
+        }
+        if (startBlock <= backfillEnd) await saveSyncState({ collector_key: "vvv-burns-backfill", asset_id: "vvv", last_block: backfillEnd,
+          cursor_value: null, updated_at: now, metadata: { start_block: 25000000, last_range_from: startBlock, last_range_to: backfillEnd,
+            latest_block_seen: latestBlock, backfill_complete: backfillEnd >= latestBlock } });
+        else if (!state) await saveSyncState({ collector_key: "vvv-burns-backfill", asset_id: "vvv", last_block: latestBlock,
+          cursor_value: null, updated_at: now, metadata: { start_block: 25000000, latest_block_seen: latestBlock, backfill_complete: true } });
+        sources.push("Base VVV Transfer-to-zero event history");
+      } catch (e) { warnings.push("VVV burn event history: " + String((e as Error).message || e)); }
+    }
+
+    // Render Foundation-linked multi-sig ATA history. These are net token-account movements,
+    // deliberately typed as transfers, never as burns without a verifiable supply-destruction instruction.
+    if (verified.has("render")) {
+      try {
+        const account = "GqE7wcwRw86xxMz4pNq5cV3BkM64h3bvajQRQbigYqTX", mint = "rndrizKT3MK1iimdxRdWabcF7Zg7AR5T4nud4EkHBof";
+        const state = await readSyncState("render-burn-ata-history"), complete = Boolean(state?.metadata?.backfill_complete);
+        const params: any = { limit: 10, commitment: "finalized" };
+        if (!complete && state?.cursor_value) params.before = state.cursor_value;
+        const signatures = await rpcCall("https://api.mainnet-beta.solana.com", "getSignaturesForAddress", [account, params]);
+        const txs = await Promise.all((signatures || []).map(async (sig: any) => {
+          try { return await rpcCall("https://api.mainnet-beta.solana.com", "getTransaction", [sig.signature, { encoding: "jsonParsed", commitment: "finalized", maxSupportedTransactionVersion: 0 }]); } catch { return null; }
+        }));
+        for (let i = 0; i < (signatures || []).length; i++) {
+          const sig = signatures[i], tx = txs[i]; if (!tx?.meta || tx.meta.err) continue;
+          const keys = tx.transaction?.message?.accountKeys || [];
+          const accountIndex = keys.findIndex((k: any) => (typeof k === "string" ? k : k.pubkey) === account);
+          if (accountIndex < 0) continue;
+          const pre = (tx.meta.preTokenBalances || []).find((x: any) => x.accountIndex === accountIndex && x.mint === mint);
+          const post = (tx.meta.postTokenBalances || []).find((x: any) => x.accountIndex === accountIndex && x.mint === mint);
+          const preAmount = BigInt(pre?.uiTokenAmount?.amount || "0"), postAmount = BigInt(post?.uiTokenAmount?.amount || "0"), delta = postAmount - preAmount;
+          if (delta === 0n) continue;
+          addEvent({ asset_id: "render", mechanism_id: "render-bme-buy-burn", chain: "Solana", event_type: "transfer",
+            tx_hash: sig.signature, event_index: 0, block_height: Number(sig.slot),
+            observed_at: tx.blockTime ? new Date(Number(tx.blockTime) * 1000).toISOString() : now,
+            amount: formatUnitsExact(delta < 0n ? -delta : delta, 8), unit: "RENDER",
+            source: "Solana JSON-RPC · Foundation-linked burn multi-sig ATA", source_url: "https://api.mainnet-beta.solana.com", evidence_grade: "medium",
+            methodology: "Net RENDER token-balance change for the Foundation-linked multi-sig ATA. Positive values are inflows and negative values are outflows. This is account-flow evidence, not proof that the tokens were permanently burned or that every Render burn pipeline is covered.",
+            coverage: { network: "Solana", token_mint: mint, token_account: account, direction: delta > 0n ? "inflow" : "outflow", interpretation: "account_movement_not_verified_burn" },
+            payload: { pre_amount_raw: preAmount.toString(), post_amount_raw: postAmount.toString(), delta_raw: delta.toString() } });
+        }
+        let nextCursor = state?.cursor_value || null, backfillComplete = complete;
+        if (!complete && (signatures || []).length) nextCursor = signatures[signatures.length - 1].signature;
+        if (!complete && (signatures || []).length < 10) backfillComplete = true;
+        await saveSyncState({ collector_key: "render-burn-ata-history", asset_id: "render", cursor_value: backfillComplete ? null : nextCursor,
+          last_block: signatures?.[0]?.slot || state?.last_block || null, updated_at: now,
+          metadata: { backfill_complete: backfillComplete, page_size: 10, last_page_count: (signatures || []).length, account, mint } });
+        sources.push("Solana Render multi-sig ATA movement history");
+      } catch (e) { warnings.push("Render ATA event history: " + String((e as Error).message || e)); }
+    }
+
     const written = await dbWrite(rows);
-    return new Response(JSON.stringify({ ok: true, observations_written: written, observations: rows.map(x => ({ asset_id: x.asset_id, metric: x.metric, value: x.value, unit: x.unit, evidence_grade: x.evidence_grade })), sources, warnings, scheduled_interval_hours: 12, generated_at: now }), { headers: { "Content-Type": "application/json" } });
+    const eventsWritten = await dbUpsertEvents([...eventMap.values()]);
+    return new Response(JSON.stringify({ ok: true, observations_written: written, events_written: eventsWritten,
+      events: [...eventMap.values()].map(x => ({ asset_id: x.asset_id, event_type: x.event_type, amount: x.amount, unit: x.unit, tx_hash: x.tx_hash })),
+      observations: rows.map(x => ({ asset_id: x.asset_id, metric: x.metric, value: x.value, unit: x.unit, evidence_grade: x.evidence_grade })),
+      sources, warnings, scheduled_interval_hours: 12, event_sync_interval_minutes: 5, generated_at: now }), { headers: { "Content-Type": "application/json" } });
   } catch (e) {
     return new Response(JSON.stringify({ ok: false, error: String((e as Error).message || e) }), { status: 502, headers: { "Content-Type": "application/json" } });
   }
