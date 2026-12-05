@@ -1,7 +1,7 @@
 const timeout=()=>AbortSignal.timeout(7000);
 module.exports=async function handler(req,res){
  if(req.method!=="GET")return res.status(405).json({error:"GET only"});
- const base=process.env.SUPABASE_URL?.replace(/\/$/,""),key=process.env.SUPABASE_SERVICE_ROLE_KEY||process.env.SB_SECRET;
+ const base=process.env.SUPABASE_URL?.replace(/\/$/,""),key=process.env.SUPABASE_ANON_KEY||process.env.SUPABASE_PUBLISHABLE_KEY;
  if(!base||!key)return res.status(503).json({configured:false,error:"Database not configured"});
  const headers={apikey:key,Authorization:"Bearer "+key,Accept:"application/json"};
  async function get(table,query){const r=await fetch(base+"/rest/v1/"+table+"?"+query,{headers,signal:timeout()});if(!r.ok)throw new Error(table+" HTTP "+r.status);return r.json();}
