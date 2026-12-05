@@ -29,7 +29,7 @@ jobs:
         id: deploy
         run: |
           set -euo pipefail
-          url="$(vercel deploy --prod --yes --scope tematesmokaw-4732)"
+          url="$(vercel deploy --prod --skip-domain --yes --scope tematesmokaw-4732)"
           case "$url" in https://*.vercel.app) ;; *) echo "::error::Unexpected production URL: $url"; exit 1;; esac
           echo "url=$url" >> "$GITHUB_OUTPUT"
         env:
@@ -54,3 +54,12 @@ jobs:
           node -e "const d=require('/tmp/atlas-lookup-api.json'); if(!d.ok || d.kind !== 'token' || d.token?.symbol !== 'USDC' || !d.security?.available || !Number.isFinite(d.market?.price_usd)) process.exit(1); console.log('PASS: production Quick Lookup token API returns live USDC market and GoPlus security data');"
           vercel curl "$BASE_URL/api/lookup" -X POST -H "Content-Type: application/json" -d '{"q":"0xa1606E03121b94e73dE7338b32C2b1f42986F91e","type":"wallet","chain":"ethereum"}' > /tmp/atlas-wallet-api.json
           node -e "const d=require('/tmp/atlas-wallet-api.json'); if(!d.ok || d.kind !== 'wallet' || !(d.transactions_sampled > 0)) process.exit(1); console.log('PASS: production Quick Lookup wallet API returns indexed EVM activity');"
+          vercel curl "$BASE_URL/api/decision-terminal" > /tmp/atlas-decision-terminal.json
+          node -e "const d=require('/tmp/atlas-decision-terminal.json'); if(!d.configured || !Array.isArray(d.decisions) || !d.decisions.every(x=>Array.isArray(x.factor_evidence) && Array.isArray(x.driver_signals) && Array.isArray(x.headline_leads))) process.exit(1); console.log('PASS: decision API includes metric-level evidence, driver flags and headline leads');"
+      - name: Promote tested production build
+        env:
+          BASE_URL: ${{ steps.deploy.outputs.url }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: team_ZX0zznzKa0hov8WM9AVDbPxF
+          VERCEL_PROJECT_ID: prj_14N5gga616RG3f0SQwU8biK6oH2V
+        run: vercel promote "$BASE_URL" --scope tematesmokaw-4732
