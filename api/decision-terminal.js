@@ -2,6 +2,7 @@
 const timeout=()=>AbortSignal.timeout(6000);
 const CACHE_SECONDS=120;
 const now=()=>Date.now();
+function formatUsd(v){return "$"+Math.round(Number(v)||0).toLocaleString("en-US");}
 function send(res,status,body){return res.status(status).json(body);}
 const FACTOR_WEIGHTS={market:18,adoption:18,economics:18,supply:12,security:12,development:8,derivatives:6,macro:4,catalysts:4};
 const DEFAULT_FRESHNESS_SECONDS={market:900,adoption:172800,economics:604800,supply:2592000,security:2592000,development:1209600,derivatives:900,macro:604800,catalysts:172800};
