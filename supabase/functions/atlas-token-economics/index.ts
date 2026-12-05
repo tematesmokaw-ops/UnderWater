@@ -307,6 +307,7 @@ Deno.serve(async (req: Request) => {
     }
 
 
+    let timestampRepairsWritten = 0;
     // Repair historical VVV event timestamps from Base block headers; safe to rerun because event upserts are idempotent.
     if (verified.has("vvv")) {
       try {
@@ -320,7 +321,7 @@ Deno.serve(async (req: Request) => {
             const hex = "0x" + Number(row.block_height).toString(16), blockTime = blockTimes.get(hex.toLowerCase());
             return blockTime ? { ...row, observed_at: blockTime, payload: { ...(row.payload || {}), block_timestamp: blockTime, collected_at: row.payload?.collected_at || now } } : null;
           }).filter(Boolean);
-          if (repaired.length) await dbUpsertEvents(repaired as Record<string, unknown>[]);
+          if (repaired.length) timestampRepairsWritten = await dbUpsertEvents(repaired as Record<string, unknown>[]);
         }
       } catch (e) { warnings.push("VVV timestamp repair: " + String((e as Error).message || e)); }
     }
@@ -448,8 +449,8 @@ Deno.serve(async (req: Request) => {
     }
 
     const written = await dbWrite(rows);
-    const eventsWritten = await dbUpsertEvents([...eventMap.values()]);
-    return new Response(JSON.stringify({ ok: true, observations_written: written, events_written: eventsWritten,
+    const eventsWritten = (await dbUpsertEvents([...eventMap.values()])) + timestampRepairsWritten;
+    return new Response(JSON.stringify({ ok: true, observations_written: written, events_written: eventsWritten, timestamp_repairs_written: timestampRepairsWritten,
       events: [...eventMap.values()].map(x => ({ asset_id: x.asset_id, event_type: x.event_type, amount: x.amount, unit: x.unit, tx_hash: x.tx_hash })),
       observations: rows.map(x => ({ asset_id: x.asset_id, metric: x.metric, value: x.value, unit: x.unit, evidence_grade: x.evidence_grade })),
       sources, warnings, scheduled_interval_hours: 12, event_sync_interval_minutes: 5, generated_at: now }), { headers: { "Content-Type": "application/json" } });
