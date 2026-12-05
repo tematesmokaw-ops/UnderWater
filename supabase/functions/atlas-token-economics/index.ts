@@ -25,6 +25,11 @@ const rpcCall = async (url: string, method: string, params: unknown[]) => {
   if (!r.ok) throw new Error(method + " RPC HTTP " + r.status);
   const body = await r.json(); if (body.error) throw new Error(method + " RPC error " + JSON.stringify(body.error).slice(0, 300)); return body.result;
 };
+const rpcCallFallback = async (urls: string[], method: string, params: unknown[]) => {
+  let lastError: unknown = null;
+  for (const url of urls) { try { return await rpcCall(url, method, params); } catch (e) { lastError = e; } }
+  throw lastError || new Error(method + " RPC unavailable");
+};
 const dbUpsertEvents = async (rows: Record<string, unknown>[]) => {
   if (!rows.length) return 0;
   const r = await fetch(SUPABASE_URL + "/rest/v1/atlas_token_economic_events?on_conflict=chain,tx_hash,event_index", {
@@ -252,22 +257,22 @@ Deno.serve(async (req: Request) => {
         const token = "0xacfe6019ed1a7dc6f7b508c02d1b04ec88cc21bf", baseUrl = "https://base-rpc.publicnode.com";
         const transferTopic = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
         const zeroTopic = "0x0000000000000000000000000000000000000000000000000000000000000000";
-        const latestBlock = Number(BigInt(await rpcCall(baseUrl, "eth_blockNumber", [])));
+        const latestBlock = Number(BigInt(await rpcCallFallback([baseUrl, "https://base.llamarpc.com", "https://mainnet.base.org"], "eth_blockNumber", [])));
         const state = await readSyncState("vvv-burns-backfill");
         const startBlock = state?.last_block !== null && state?.last_block !== undefined ? Number(state.last_block) + 1 : 25000000;
-        const backfillEnd = Math.min(latestBlock, startBlock + 19999), liveStart = Math.max(25000000, latestBlock - 3999);
+        const backfillEnd = Math.min(latestBlock, startBlock + 4999), liveStart = Math.max(25000000, latestBlock - 3999);
         const ranges = startBlock <= backfillEnd ? [[startBlock, backfillEnd], [liveStart, latestBlock]] : [[liveStart, latestBlock]];
         const seenLogs = new Map<string, any>();
         for (const [from, to] of ranges) {
           const [burnLogs, mintLogs] = await Promise.all([
-            rpcCall(baseUrl, "eth_getLogs", [{ address: token, fromBlock: "0x" + from.toString(16), toBlock: "0x" + to.toString(16), topics: [transferTopic, null, zeroTopic] }]),
+            rpcCallFallback([baseUrl, "https://base.llamarpc.com", "https://mainnet.base.org"], "eth_getLogs", [{ address: token, fromBlock: "0x" + from.toString(16), toBlock: "0x" + to.toString(16), topics: [transferTopic, null, zeroTopic] }]),
             rpcCall(baseUrl, "eth_getLogs", [{ address: token, fromBlock: "0x" + from.toString(16), toBlock: "0x" + to.toString(16), topics: [transferTopic, zeroTopic] }])
           ]);
           for (const log of [...(burnLogs || []), ...(mintLogs || [])]) seenLogs.set(log.transactionHash + "|" + parseInt(log.logIndex, 16), log);
         }
         const logs = [...seenLogs.values()], blockNums = [...new Set(logs.map((x: any) => x.blockNumber))], blockTimes = new Map<string, string>();
         await Promise.all(blockNums.map(async (hex: string) => {
-          try { const b = await rpcCall(baseUrl, "eth_getBlockByNumber", [hex, false]); if (b?.timestamp) blockTimes.set(hex, new Date(Number(BigInt(b.timestamp)) * 1000).toISOString()); } catch {}
+          try { const b = await rpcCallFallback([baseUrl, "https://base.llamarpc.com", "https://mainnet.base.org"], "eth_getBlockByNumber", [hex, false]); if (b?.timestamp) blockTimes.set(hex, new Date(Number(BigInt(b.timestamp)) * 1000).toISOString()); } catch {}
         }));
         for (const log of logs) {
           const from = "0x" + String(log.topics?.[1] || "").slice(-40), to = "0x" + String(log.topics?.[2] || "").slice(-40), raw = BigInt(log.data || "0x0");
