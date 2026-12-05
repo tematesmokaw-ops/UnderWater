@@ -20,7 +20,19 @@ function render(data){
  const d=data.decisions||[],c=data.counts||{};
  $("nAssets").textContent=d.length;$("nStops").textContent=c["HARD STOP"]||0;$("nHold").textContent=c["INSUFFICIENT EVIDENCE"]||0;$("nQualified").textContent=c["RESEARCH QUALIFIED"]||0;$("obsCount").textContent=(data.observation_count||0)+" stored observations · "+(data.live_market_assets_count||0)+" live market quotes";$("stamp").textContent="Generated "+new Date(data.generated_at).toLocaleString();
  $("rows").innerHTML=d.map((x,i)=>{const cl=x.status==="HARD STOP"?"hard":x.status==="RESEARCH QUALIFIED"?"ok":"hold";return '<tr data-i="'+i+'"><td><b>'+esc(x.symbol)+'</b><br><span class="muted">'+esc(x.name)+'</span></td><td>'+esc(x.tier)+'</td><td class="state '+cl+'">'+esc(x.status)+'</td><td>'+Math.round(x.confidence*100)+'%</td><td>'+x.evidence_categories.length+'/9 factor families<br><span class="muted">'+x.source_count+' sources</span></td><td>'+esc(x.action)+'</td></tr>';}).join("");
- [...$("rows").querySelectorAll("tr[data-i]")].forEach(tr=>tr.addEventListener("click",()=>{const x=d[Number(tr.dataset.i)];$("detail").classList.add("show");$("detail").innerHTML='<b>'+esc(x.symbol)+' · '+esc(x.status)+'</b><div class="reason">Evidence coverage: '+Math.round(x.confidence*100)+'% · Latest evidence: '+esc(x.latest_observation_at||"none")+'</div><div class="reason">Evidence: '+esc(x.evidence_categories.join(", ")||"none")+'</div>'+x.reasons.map(r=>'<div class="reason">• '+esc(r)+'</div>').join("")+'<div class="reason">Execution mode: PAPER ONLY</div>'; }));
+ [...$("rows").querySelectorAll("tr[data-i]")].forEach(tr=>tr.addEventListener("click",()=>{
+  const x=d[Number(tr.dataset.i)];
+  const fmt=m=>m.unit==="USD"?new Intl.NumberFormat("en-US",{style:"currency",currency:"USD",notation:"compact",maximumFractionDigits:2}).format(m.value):Number(m.value).toFixed(2)+(m.unit?" "+m.unit:"");
+  const change=m=>m.change_7d_pct===null?"7d comparison building":(m.change_7d_pct>0?"+":"")+m.change_7d_pct.toFixed(1)+"% vs ~7d earlier";
+  const signals=(x.driver_signals||[]).map(s=>'<div class="reason">['+esc(s.severity.toUpperCase())+'] '+esc(s.message)+'</div>').join("");
+  const metrics=(x.factor_evidence||[]).slice(0,18).map(m=>'<div class="reason"><b>'+esc(m.metric.replace(/_/g," "))+'</b>: '+esc(fmt(m))+' · '+esc(change(m))+' · '+esc(m.source)+' · '+esc(m.age_hours)+'h old</div>').join("");
+  const headlines=(x.headline_leads||[]).map(h=>{
+   let href="";try{const u=new URL(h.url);if(u.protocol==="https:")href=u.href;}catch{}
+   return '<div class="reason">['+esc(h.source)+'] '+(href?'<a href="'+esc(href)+'" target="_blank" rel="noopener noreferrer">'+esc(h.title)+'</a>':esc(h.title))+' · '+esc(h.category)+' · headline lead only</div>';
+  }).join("");
+  $("detail").classList.add("show");
+  $("detail").innerHTML='<b>'+esc(x.symbol)+' · '+esc(x.status)+'</b><div class="reason">Evidence coverage: '+Math.round(x.confidence*100)+'% · Latest evidence: '+esc(x.latest_observation_at||"none")+'</div><div class="reason">Evidence families: '+esc(x.evidence_categories.join(", ")||"none")+'</div><div class="reason"><b>RESEARCH FLAGS</b></div>'+(signals||'<div class="reason">No rule-based fundamental divergence detected from available history.</div>')+'<div class="reason"><b>MEASURED FACTORS</b></div>'+(metrics||'<div class="reason">No metric-level history available yet.</div>')+'<div class="reason"><b>HEADLINE LEADS · NOT CAUSAL PROOF</b></div>'+(headlines||'<div class="reason">No asset-matched headlines in the last seven days.</div>')+x.reasons.map(r=>'<div class="reason">• '+esc(r)+'</div>').join("")+'<div class="reason">Execution mode: PAPER ONLY</div>';
+ }));
  event("[INGEST] "+d.length+" assets loaded; "+data.observation_count+" stored observations in the 30-day window.");
  event("[MARKET] "+(data.live_market_assets_count||0)+" assets have fresh Crypto.com quotes; "+((data.market_provider?.unavailable||[]).length)+" have no fresh venue pair.");
  event("[SCORE] Weighted evidence coverage only; no predictive probability until walk-forward calibration.");
