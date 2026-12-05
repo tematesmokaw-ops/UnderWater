@@ -5,7 +5,6 @@ const CHAINS = {
   optimism:{id:10,host:"https://optimism.blockscout.com",label:"Optimism"},
   polygon:{id:137,host:"https://polygon.blockscout.com",label:"Polygon"},
   avalanche:{id:43114,host:"https://avalanche.blockscout.com",label:"Avalanche"},
-  bsc:{id:56,host:"https://eth.blockscout.com",label:"BNB Chain"}
 };
 const timeout=ms=>AbortSignal.timeout(ms);
 async function get(url,ms=8500){
@@ -65,11 +64,12 @@ async function tokenLookup(address){
   const token=baseIsToken?p.baseToken:p.quoteToken;
   const chainKey=chainForDex(p.chainId),chain=chainKey?CHAINS[chainKey]:null;
   const protocolSlug=slug(token.name);
-  const [protocol,fees,contract,holders,perp,oi,oiHist,repoSearch]=await Promise.all([
+  const [protocol,fees,contract,holders,transfers,perp,oi,oiHist,repoSearch]=await Promise.all([
     safe("https://api.llama.fi/protocol/"+protocolSlug),
     safe("https://api.llama.fi/summary/fees/"+protocolSlug),
     chain?safe("https://sourcify.dev/server/v2/contract/"+chain.id+"/"+address+"?fields=match,creationMatch,chainId,address,metadata"):Promise.resolve(null),
     chain?safe(chain.host+"/api/v2/tokens/"+address+"/holders"):Promise.resolve(null),
+    chain?safe(chain.host+"/api/v2/tokens/"+address+"/transfers?type=ERC-20&limit=50"):Promise.resolve(null),
     safe("https://fapi.binance.com/fapi/v1/premiumIndex?symbol="+encodeURIComponent(token.symbol.toUpperCase()+"USDT")),
     safe("https://fapi.binance.com/fapi/v1/openInterest?symbol="+encodeURIComponent(token.symbol.toUpperCase()+"USDT")),
     safe("https://fapi.binance.com/futures/data/openInterestHist?symbol="+encodeURIComponent(token.symbol.toUpperCase()+"USDT")+"&period=1d&limit=7"),
@@ -79,8 +79,13 @@ async function tokenLookup(address){
   const tvl=protocolOk?protocol.currentChainTvls||protocol.tvl:null;
   const feeSummary=fees&&!fees.__error?fees:null;
   const holderItems=Array.isArray(holders?.items)?holders.items:[];
-  const totalSupply=n(holders?.token?.total_supply),decimals=n(holders?.token?.decimals)||0;
+  const totalSupply=n(holders?.token?.total_supply);
   const top10Raw=holderItems.slice(0,10).reduce((s,h)=>s+(n(h.value)||0),0);
+  const transferItems=Array.isArray(transfers?.items)?transfers.items:[];
+  const nowMs=Date.now(),active24=new Set(),active7d=new Set(),exchangeNet={in:0,out:0,count:0};
+  const exchangeName=/binance|coinbase|kraken|okx|bybit|kucoin|bitfinex|crypto\.com|gate\.io|bitget/i;
+  const topTransfers=transferItems.slice(0,15).map(t=>({from:t.from?.hash,to:t.to?.hash,from_label:t.from?.name||null,to_label:t.to?.name||null,amount:t.total?.value??null,token:t.token?.symbol||token.symbol,timestamp:t.timestamp||null}));
+  for(const t of transferItems){const when=Date.parse(t.timestamp||0),from=t.from?.hash,to=t.to?.hash;if(when>nowMs-86400000){if(from)active24.add(from);if(to)active24.add(to);}if(when>nowMs-7*86400000){if(from)active7d.add(from);if(to)active7d.add(to);}const fromEx=exchangeName.test(t.from?.name||""),toEx=exchangeName.test(t.to?.name||"");if(fromEx||toEx){const amount=n(t.total?.value)||0;if(fromEx&&!toEx)exchangeNet.out+=amount;if(toEx&&!fromEx)exchangeNet.in+=amount;exchangeNet.count++;}}
   const top10Pct=totalSupply&&totalSupply>0?top10Raw/totalSupply*100:null;
   const repo=(repoSearch?.items||[]).find(x=>!x.fork)||null;
   let commits30d=null;
@@ -90,13 +95,14 @@ async function tokenLookup(address){
   return {
     kind:"token",found:true,address,token:{name:token.name,symbol:token.symbol,chain:p.chainId,chain_name:chain?.label||p.chainId},
     market:{price_usd:n(p.priceUsd),liquidity_usd:n(p.liquidity?.usd),fdv_usd:n(p.fdv),market_cap_usd:n(p.marketCap),volume_24h_usd:n(p.volume?.h24),volume_7d_usd:null,change_24h_pct:n(p.priceChange?.h24),change_6h_pct:n(p.priceChange?.h6),pair:p.url,dex:p.dexId,created_at:p.pairCreatedAt?new Date(p.pairCreatedAt).toISOString():null},
-    protocol:{matched:!!protocolOk,name:protocolOk?protocol.name:null,slug:protocolSlug,tvl_usd:protocolOk?(n(protocol.tvl)||null):null,chain_tvl:protocolOk?tvl:null,fees_24h_usd:feeSummary?n(feeSummary.total24h):null,revenue_24h_usd:feeSummary?n(feeSummary.totalRevenue24h):null,fees_30d_usd:feeSummary?n(feeSummary.total30d):null,revenue_30d_usd:feeSummary?n(feeSummary.totalRevenue30d):null,source:"DefiLlama free API",warning:"Protocol-level TVL/fees are a name-slug match, not proof that the token captures those economics. Verify protocol match."},
-    holders:{sampled:holderItems.length,total_supply:holders?.token?.total_supply||null,top10_share_pct:top10Pct,top_holders:holderItems.slice(0,10).map(h=>({address:h.address?.hash||h.address?.hash,quantity:h.value,share_pct:n(h.value)&&totalSupply?n(h.value)/totalSupply*100:null})),source:chain?"Blockscout explorer":"Unavailable for this chain",coverage:"Top-holder endpoint sample only; labels/exchange attribution may be absent."},
+    protocol:{matched:!!protocolOk,name:protocolOk?protocol.name:null,slug:protocolSlug,tvl_usd:protocolOk?(Array.isArray(protocol.tvl)?n(protocol.tvl.at(-1)?.totalLiquidityUSD):n(protocol.tvl)):null,chain_tvl:protocolOk?tvl:null,fees_24h_usd:feeSummary?n(feeSummary.total24h):null,revenue_24h_usd:feeSummary?n(feeSummary.totalRevenue24h):null,fees_30d_usd:feeSummary?n(feeSummary.total30d):null,revenue_30d_usd:feeSummary?n(feeSummary.totalRevenue30d):null,source:"DefiLlama free API",warning:"Protocol-level TVL/fees are a name-slug match, not proof that the token captures those economics. Verify protocol match."},
+    holders:{sampled:holderItems.length,total_supply:holders?.token?.total_supply||null,top10_share_pct:top10Pct,top_holders:holderItems.slice(0,10).map(h=>({address:h.address?.hash||null,quantity:h.value,share_pct:n(h.value)&&totalSupply?n(h.value)/totalSupply*100:null})),source:chain?"Blockscout explorer":"Unavailable for this chain",coverage:"Top-holder endpoint sample only; labels/exchange attribution may be absent."},
+    activity:{transfers_sampled:transferItems.length,unique_addresses_24h_sample:active24.size,unique_addresses_7d_sample:active7d.size,labelled_exchange_transfers_sample:exchangeNet.count,labelled_exchange_in_sample:exchangeNet.in,labelled_exchange_out_sample:exchangeNet.out,largest_recent_transfers:topTransfers,source:chain?"Blockscout indexed token transfers":"Unavailable for this chain",coverage:"Recent 50 indexed ERC-20 transfers only. Not a complete active-wallet series, verified exchange netflow or whale classification."},
     derivatives:{binance_symbol:token.symbol.toUpperCase()+"USDT",funding_rate:n(perp?.lastFundingRate),open_interest_contracts:n(oi?.openInterest),open_interest_usd:n(perp?.markPrice)&&n(oi?.openInterest)?n(perp.markPrice)*n(oi.openInterest):null,open_interest_change_7d_pct:oiChange,source:"Binance USD-M public futures endpoints",availability:err(perp)||err(oi)||null},
     contract:{verified:!!(contract&&!contract.__error&&(contract.match||contract.creationMatch)),match:contract?.match||null,creation_match:contract?.creationMatch||null,chain_id:chain?.id||null,source:"Sourcify API v2",note:"Source-code verification is not a security audit."},
     development:{repository:repo?repo.full_name:null,url:repo?.html_url||null,stars:repo?.stargazers_count??null,updated_at:repo?.updated_at||null,commits_30d:commits30d,source:"GitHub public API",note:"Repository matching is heuristic; verify the official repository before relying on activity."},
     unlocks:{status:"not_available_from_a reliable free keyless API",next_unlock:null,emissions:null,note:"No unlock date is inferred. Tokenomist API access is paid; verify project vesting documentation and public schedules."},
-    evidence_gaps:[...(!protocolOk?["Protocol TVL/fees slug not confidently matched"]:[]),...(!holderItems.length?["Top-holder concentration unavailable"]:[]),...(!contract||contract.__error?["Contract verification lookup unavailable"]:[]),...(!repo?["Official development repository not identified"]:[]),"Daily active-wallet growth and retention require a chain-specific indexed dataset; DEX pair data is not a substitute.","Exchange netflows require labelled exchange wallets; raw transfers alone cannot establish exchange flows.","Unlock/emission calendar requires primary vesting data or a licensed provider."],
+    evidence_gaps:[...(!protocolOk?["Protocol TVL/fees slug not confidently matched"]:[]),...(!holderItems.length?["Top-holder concentration unavailable"]:[]),...(transferItems.length===0?["Token transfer activity sample unavailable"]:[]),...(!contract||contract.__error?["Contract verification lookup unavailable"]:[]),...(!repo?["Official development repository not identified"]:[]),"Daily active-wallet growth and retention require a chain-specific indexed dataset; DEX pair data is not a substitute.","Exchange netflows require labelled exchange wallets; raw transfers alone cannot establish exchange flows.","Unlock/emission calendar requires primary vesting data or a licensed provider."],
     sources:[{name:"DexScreener",url:"https://dexscreener.com"},{name:"DeFiLlama",url:"https://api-docs.defillama.com/"},{name:"Sourcify",url:"https://docs.sourcify.dev/docs/api/"},{name:"GitHub",url:"https://docs.github.com/en/rest"}]
   };
 }
