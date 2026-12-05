@@ -128,7 +128,7 @@ Deno.serve(async (req: Request) => {
       try {
         const slot = await rpcCall("https://api.mainnet-beta.solana.com", "getSlot", [{ commitment: "finalized" }]);
         const block = await rpcCall("https://api.mainnet-beta.solana.com", "getBlock", [slot, {
-          commitment: "finalized", encoding: "json", transactionDetails: "full", rewards: false, maxSupportedTransactionVersion: 0
+          commitment: "finalized", encoding: "json", transactionDetails: "full", rewards: false, maxSupportedTransactionVersion: 1
         }]);
         if (!block || !Array.isArray(block.transactions)) throw new Error("Finalized Solana block unavailable or omitted transactions");
         let totalFees = 0n, signatureBaseFeeLowerBound = 0n, signatures = 0, failed = 0;
@@ -249,13 +249,13 @@ Deno.serve(async (req: Request) => {
     // VVV burn event history: verified ERC-20 Transfer events sent to the zero address.
     if (verified.has("vvv")) {
       try {
-        const token = "0xacfe6019ed1a7dc6f7b508c02d1b04ec88cc21bf", baseUrl = "https://mainnet.base.org";
+        const token = "0xacfe6019ed1a7dc6f7b508c02d1b04ec88cc21bf", baseUrl = "https://base-rpc.publicnode.com";
         const transferTopic = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
         const zeroTopic = "0x0000000000000000000000000000000000000000000000000000000000000000";
         const latestBlock = Number(BigInt(await rpcCall(baseUrl, "eth_blockNumber", [])));
         const state = await readSyncState("vvv-burns-backfill");
         const startBlock = state?.last_block !== null && state?.last_block !== undefined ? Number(state.last_block) + 1 : 25000000;
-        const backfillEnd = Math.min(latestBlock, startBlock + 4999), liveStart = Math.max(25000000, latestBlock - 3999);
+        const backfillEnd = Math.min(latestBlock, startBlock + 19999), liveStart = Math.max(25000000, latestBlock - 3999);
         const ranges = startBlock <= backfillEnd ? [[startBlock, backfillEnd], [liveStart, latestBlock]] : [[liveStart, latestBlock]];
         const seenLogs = new Map<string, any>();
         for (const [from, to] of ranges) {
@@ -296,7 +296,7 @@ Deno.serve(async (req: Request) => {
         if (!complete && state?.cursor_value) params.before = state.cursor_value;
         const signatures = await rpcCall("https://api.mainnet-beta.solana.com", "getSignaturesForAddress", [account, params]);
         const txs = await Promise.all((signatures || []).map(async (sig: any) => {
-          try { return await rpcCall("https://api.mainnet-beta.solana.com", "getTransaction", [sig.signature, { encoding: "jsonParsed", commitment: "finalized", maxSupportedTransactionVersion: 0 }]); } catch { return null; }
+          try { return await rpcCall("https://api.mainnet-beta.solana.com", "getTransaction", [sig.signature, { encoding: "jsonParsed", commitment: "finalized", maxSupportedTransactionVersion: 1 }]); } catch { return null; }
         }));
         for (let i = 0; i < (signatures || []).length; i++) {
           const sig = signatures[i], tx = txs[i]; if (!tx?.meta || tx.meta.err) continue;
