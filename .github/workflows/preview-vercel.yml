@@ -121,7 +121,7 @@ jobs:
             if(tabHandler!=='function')throw new Error('Main console tab click handler was not attached; onclick='+tabHandler);
             await page.locator('button.tab[data-tab="technology"]').click();
             await page.waitForFunction(()=>!document.querySelector('#technology')?.classList.contains('hide'),null,{timeout:5000}).catch(async()=>{const cls=await page.locator('#technology').getAttribute('class');throw new Error('Main console tab did not switch; class='+cls+'; runtime errors='+errors.join(' | '));});
-            if(!document.querySelector('#overview')?.classList.contains('hide'))throw new Error('Main console tab did not switch away from overview');
+            if(!(await page.locator('#overview').evaluate(el=>el.classList.contains('hide'))))throw new Error('Main console tab did not switch away from overview');
             const lookup=await page.goto('http://127.0.0.1:4173/lookup.html',{waitUntil:'domcontentloaded'});
             if(!lookup?.ok())throw new Error('Quick Lookup fixture did not load');
             await page.locator('#query').fill('0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48');
