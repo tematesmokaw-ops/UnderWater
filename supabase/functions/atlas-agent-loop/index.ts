@@ -354,7 +354,7 @@ Deno.serve(async(req)=>{
   errors.push(...(holders.errors||[]));
   let tokenEconomics:any={observations_written:0,warnings:[],error:null};
   try{
-   const economicsResponse=await fetch(SUPABASE_URL+"/functions/v1/atlas-token-economics",{method:"POST",headers:{...headers(),"Content-Type":"application/json","x-atlas-secret":supplied},body:"{}",signal:timeout(15000)});
+   const economicsResponse=await fetch(SUPABASE_URL+"/functions/v1/atlas-token-economics",{method:"POST",headers:{...headers(),"Content-Type":"application/json","x-atlas-secret":supplied},body:"{}",signal:timeout(30000)});
    const economicsBody=await economicsResponse.json();
    if(!economicsResponse.ok||economicsBody?.ok!==true)throw new Error(economicsBody?.error||"Token economics collector HTTP "+economicsResponse.status);
    tokenEconomics=economicsBody;
