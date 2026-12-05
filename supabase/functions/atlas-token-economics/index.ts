@@ -87,6 +87,68 @@ Deno.serve(async (req: Request) => {
       sources.push("Ethereum JSON-RPC");
     }
 
+    // Render Foundation's own burn-account token balance (Solana SPL account).
+    if (verified.has("render") && due("render-bme-buy-burn", "render_burn_account_balance")) {
+      try {
+        const account = "GqE7wcwRw86xxMz4pNq5cV3BkM64h3bvajQRQbigYqTX";
+        const r = await fetch("https://api.mainnet-beta.solana.com", {
+          method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" },
+          body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "getTokenAccountBalance", params: [account, { commitment: "finalized" }] }),
+          signal: timeout()
+        });
+        if (!r.ok) throw new Error("Solana JSON-RPC HTTP " + r.status);
+        const result = (await r.json()).result?.value;
+        if (!result?.amount || !Number.isFinite(Number(result.decimals))) throw new Error("Render burn account balance response incomplete");
+        const value = Number(BigInt(result.amount)) / Math.pow(10, Number(result.decimals));
+        const row = metricRow("render-bme-buy-burn", "render", "render_burn_account_balance", value, "RENDER",
+          "Solana JSON-RPC (official Render Foundation burn account)", "https://api.mainnet-beta.solana.com", "https://stats.renderfoundation.com/",
+          "Exact SPL token balance held by the burn account explicitly linked from the Render Foundation dashboard. This is the balance at the designated burn account, not a reconstruction of every burn pipeline or net supply change.",
+          "onchain_metric", now, null, { network: "Solana", token_account: account, decimals: result.decimals },
+          { raw_amount: result.amount, commitment: "finalized" });
+        row.evidence_grade = "medium";
+        add(row);
+        sources.push("Solana JSON-RPC · Render Foundation burn account");
+      } catch (e) { warnings.push("Render burn account: " + String((e as Error).message || e)); }
+    }
+
+    // Venice: exact Base ERC-20 total supply and balance held by its documented staking contract.
+    if (verified.has("vvv") && (due("vvv-platform-buy-burn", "vvv_total_supply_onchain") || due("vvv-staking-emissions", "vvv_staking_contract_balance_onchain"))) {
+      try {
+        const token = "0xacfe6019ed1a7dc6f7b508c02d1b04ec88cc21bf";
+        const staking = "0x321b7ff75154472b18edb199033ff4d116f340ff";
+        const rpc = async (data: string) => {
+          const r = await fetch("https://mainnet.base.org", {
+            method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" },
+            body: JSON.stringify({ jsonrpc: "2.0", id: 3, method: "eth_call", params: [{ to: token, data }, "latest"] }),
+            signal: timeout()
+          });
+          if (!r.ok) throw new Error("Base JSON-RPC HTTP " + r.status);
+          const body = await r.json();
+          if (body.error || !body.result || body.result === "0x") throw new Error("Base eth_call failed: " + JSON.stringify(body.error || body));
+          return body.result as string;
+        };
+        const [decimalsHex, supplyHex, balanceHex] = await Promise.all([
+          rpc("0x313ce567"), rpc("0x18160ddd"),
+          rpc("0x70a08231" + staking.slice(2).padStart(64, "0"))
+        ]);
+        const decimals = Number(BigInt(decimalsHex));
+        if (!Number.isInteger(decimals) || decimals < 0 || decimals > 36) throw new Error("Unexpected VVV decimals");
+        const supply = Number(BigInt(supplyHex)) / Math.pow(10, decimals);
+        const stakedBalance = Number(BigInt(balanceHex)) / Math.pow(10, decimals);
+        add(metricRow("vvv-platform-buy-burn", "vvv", "vvv_total_supply_onchain", supply, "VVV",
+          "Base JSON-RPC · VVV ERC-20", "https://mainnet.base.org", "https://venice.ai/faqs/all",
+          "Exact ERC-20 totalSupply() read from the verified VVV contract. Total supply is not cumulative burned supply; interpreting burn totals requires complete mint and burn event history.",
+          "onchain_metric", now, null, { network: "Base", token_contract: token, decimals },
+          { total_supply_raw: supplyHex }));
+        add(metricRow("vvv-staking-emissions", "vvv", "vvv_staking_contract_balance_onchain", stakedBalance, "VVV",
+          "Base JSON-RPC · VVV ERC-20", "https://mainnet.base.org", "https://venice.ai/faqs/all",
+          "Exact balanceOf() read for the staking contract address identified by Venice. Contract-held balance is a staking-custody proxy, not a unique-staker count and may include other contract-held balances or reward inventory.",
+          "onchain_metric", now, null, { network: "Base", token_contract: token, staking_contract: staking, decimals },
+          { balance_raw: balanceHex }));
+        sources.push("Base JSON-RPC · VVV contract and staking contract");
+      } catch (e) { warnings.push("VVV on-chain supply/staking: " + String((e as Error).message || e)); }
+    }
+
     // Render Foundation dashboard: official displayed burn and node-emission snapshots.
     if (verified.has("render") && (due("render-bme-buy-burn", "render_latest_epoch_burn_dashboard") || due("render-bme-buy-burn", "render_cumulative_burned_dashboard"))) {
       try {
