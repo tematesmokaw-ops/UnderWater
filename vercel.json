@@ -10,6 +10,9 @@
     },
     "api/decision-brief.js": {
       "maxDuration": 15
+    },
+    "api/lookup.js": {
+      "maxDuration": 15
     }
   },
   "crons": [
