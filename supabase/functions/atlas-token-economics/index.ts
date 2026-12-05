@@ -158,7 +158,7 @@ Deno.serve(async (req: Request) => {
     }
 
     // Render Foundation's own burn-account token balance (Solana SPL account).
-    if (verified.has("render") && due("render-bme-buy-burn", "render_burn_account_balance")) {
+    if (verified.has("render") && due("render-bme-buy-burn", "render_burn_multisig_ata_balance")) {
       try {
         const account = "GqE7wcwRw86xxMz4pNq5cV3BkM64h3bvajQRQbigYqTX";
         const r = await fetch("https://api.mainnet-beta.solana.com", {
@@ -170,9 +170,9 @@ Deno.serve(async (req: Request) => {
         const result = (await r.json()).result?.value;
         if (!result?.amount || !Number.isFinite(Number(result.decimals))) throw new Error("Render burn account balance response incomplete");
         const value = Number(BigInt(result.amount)) / Math.pow(10, Number(result.decimals));
-        const row = metricRow("render-bme-buy-burn", "render", "render_burn_account_balance", value, "RENDER",
-          "Solana JSON-RPC (official Render Foundation burn account)", "https://api.mainnet-beta.solana.com", "https://stats.renderfoundation.com/",
-          "Exact SPL token balance held by the burn account explicitly linked from the Render Foundation dashboard. This is the balance at the designated burn account, not a reconstruction of every burn pipeline or net supply change.",
+        const row = metricRow("render-bme-buy-burn", "render", "render_burn_multisig_ata_balance", value, "RENDER",
+          "Solana JSON-RPC · Render Foundation-linked multi-sig ATA", "https://api.mainnet-beta.solana.com", "https://stats.renderfoundation.com/",
+          "Exact SPL token balance held by the Foundation-linked multi-sig associated token account. This is custody / burn-destination account inventory, not a verified amount permanently burned and not a reconstruction of every Render burn pipeline or net supply change.",
           "onchain_metric", now, null, { network: "Solana", token_account: account, decimals: result.decimals },
           { raw_amount: result.amount, commitment: "finalized" });
         row.evidence_grade = "medium";
@@ -254,7 +254,7 @@ Deno.serve(async (req: Request) => {
         const latestBlock = Number(BigInt(await rpcCall(baseUrl, "eth_blockNumber", [])));
         const state = await readSyncState("vvv-burns-backfill");
         const startBlock = state?.last_block !== null && state?.last_block !== undefined ? Number(state.last_block) + 1 : 25000000;
-        const backfillEnd = Math.min(latestBlock, startBlock + 4999), liveStart = Math.max(25000000, latestBlock - 19999);
+        const backfillEnd = Math.min(latestBlock, startBlock + 4999), liveStart = Math.max(25000000, latestBlock - 3999);
         const ranges = startBlock <= backfillEnd ? [[startBlock, backfillEnd], [liveStart, latestBlock]] : [[liveStart, latestBlock]];
         const seenLogs = new Map<string, any>();
         for (const [from, to] of ranges) {
