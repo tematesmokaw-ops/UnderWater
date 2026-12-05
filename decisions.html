@@ -66,7 +66,7 @@ function tokenEconomics(assetId){
  (events.map(e=>{
   const amount=Number(e.amount),formatted=Number.isFinite(amount)?new Intl.NumberFormat("en-US",{maximumFractionDigits:8}).format(amount)+" "+e.unit:String(e.amount)+" "+e.unit;
   const href=e.chain==="Base"?"https://basescan.org/tx/"+encodeURIComponent(e.tx_hash):e.chain==="Solana"?"https://solscan.io/tx/"+encodeURIComponent(e.tx_hash):"";
-  const label=e.event_type==="burn"?(e.chain==="Base"?"verified zero-address burn":"verified SPL burn instruction"):"account movement · not a verified burn";
+  const label=e.event_type==="burn"?(e.chain==="Base"?"verified zero-address burn-sink transfer":"verified SPL burn instruction"):"account movement · not a verified burn";
   return '<div class="reason"><b>'+esc(label)+'</b>: '+esc(formatted)+' · '+esc(e.chain)+' · '+esc(new Date(e.observed_at).toLocaleString())+(href?' · <a target="_blank" rel="noopener noreferrer" href="'+esc(href)+'">transaction</a>':'')+'<div class="muted small">'+esc(e.methodology)+'</div></div>';
  }).join("")||'<div class="muted small">No transaction events ingested yet. Historical backfill may still be running.</div>')+'</div>';
  return '<div class="reason"><b>TOKEN VALUE-CAPTURE EVIDENCE</b><div class="muted small">Mechanism documentation and measured observations are kept separate. Burns reduce supply; they are not cash distributions. Emissions-funded staking rewards are not protocol revenue.</div>'+

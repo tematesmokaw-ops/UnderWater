@@ -188,14 +188,14 @@ Deno.serve(async (req: Request) => {
     }
 
     // Venice: exact Base ERC-20 total supply and balance held by its documented staking contract.
-    if (verified.has("vvv") && (due("vvv-platform-buy-burn", "vvv_total_supply_onchain") || due("vvv-staking-emissions", "vvv_staking_contract_balance_onchain"))) {
+    if (verified.has("vvv") && (due("vvv-platform-buy-burn", "vvv_total_supply_onchain") || due("vvv-staking-emissions", "vvv_staking_contract_balance_onchain") || due("vvv-platform-buy-burn", "vvv_zero_address_burn_sink_balance_onchain") || due("vvv-staking-emissions", "vvv_emission_rate_per_second_onchain"))) {
       try {
         const token = "0xacfe6019ed1a7dc6f7b508c02d1b04ec88cc21bf";
         const staking = "0x321b7ff75154472b18edb199033ff4d116f340ff";
-        const rpc = async (data: string) => {
+        const rpc = async (data: string, contract: string = token) => {
           const r = await fetch("https://mainnet.base.org", {
             method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" },
-            body: JSON.stringify({ jsonrpc: "2.0", id: 3, method: "eth_call", params: [{ to: token, data }, "latest"] }),
+            body: JSON.stringify({ jsonrpc: "2.0", id: 3, method: "eth_call", params: [{ to: contract, data }, "latest"] }),
             signal: timeout()
           });
           if (!r.ok) throw new Error("Base JSON-RPC HTTP " + r.status);
@@ -203,19 +203,42 @@ Deno.serve(async (req: Request) => {
           if (body.error || !body.result || body.result === "0x") throw new Error("Base eth_call failed: " + JSON.stringify(body.error || body));
           return body.result as string;
         };
-        const [decimalsHex, supplyHex, balanceHex] = await Promise.all([
+        const zeroAddress = "0x0000000000000000000000000000000000000000";
+        const [decimalsHex, supplyHex, balanceHex, zeroBurnBalanceHex, emissionRateHex] = await Promise.all([
           rpc("0x313ce567"), rpc("0x18160ddd"),
-          rpc("0x70a08231" + staking.slice(2).padStart(64, "0"))
+          rpc("0x70a08231" + staking.slice(2).padStart(64, "0")),
+          rpc("0x70a08231" + zeroAddress.slice(2).padStart(64, "0")),
+          rpc("0xa80152d6", staking)
         ]);
         const decimals = Number(BigInt(decimalsHex));
         if (!Number.isInteger(decimals) || decimals < 0 || decimals > 36) throw new Error("Unexpected VVV decimals");
         const supply = Number(BigInt(supplyHex)) / Math.pow(10, decimals);
         const stakedBalance = Number(BigInt(balanceHex)) / Math.pow(10, decimals);
+        const zeroBurnSinkBalance = Number(BigInt(zeroBurnBalanceHex)) / Math.pow(10, decimals);
+        const emissionRatePerSecond = Number(BigInt(emissionRateHex)) / Math.pow(10, 18);
+        const annualizedEmissionRate = emissionRatePerSecond * 31536000;
         add(metricRow("vvv-platform-buy-burn", "vvv", "vvv_total_supply_onchain", supply, "VVV",
           "Base JSON-RPC · VVV ERC-20", "https://mainnet.base.org", "https://venice.ai/faqs/all",
-          "Exact ERC-20 totalSupply() read from the verified VVV contract. Total supply is not cumulative burned supply; interpreting burn totals requires complete mint and burn event history.",
+          "Exact ERC-20 totalSupply() read from the verified VVV contract. This is issued supply, not circulating supply. Transfers to the zero address are retained in totalSupply, so the zero-address balance must be tracked separately as the burn-sink balance.",
           "onchain_metric", now, null, { network: "Base", token_contract: token, decimals },
           { total_supply_raw: supplyHex }));
+        const zeroBurnRow = metricRow("vvv-platform-buy-burn", "vvv", "vvv_zero_address_burn_sink_balance_onchain", zeroBurnSinkBalance, "VVV",
+          "Base JSON-RPC · VVV zero-address balanceOf()", "https://mainnet.base.org", "https://venice.ai/token/burns",
+          "Exact balanceOf(0x000...000) on the verified VVV contract. Venice identifies transfers to the zero address as burns; this measures the current zero-address burn-sink balance. The ERC-20 totalSupply counter is not decremented by these transfers, so this is not a holder cashflow and must not be double-subtracted from totalSupply as if it were a burn() supply reduction.",
+          "onchain_metric", now, null, { network: "Base", token_contract: token, decimals, zero_address: zeroAddress, interpretation: "cumulative_zero_address_burn_sink_balance" },
+          { raw_amount: zeroBurnBalanceHex });
+        zeroBurnRow.evidence_grade = "high";
+        add(zeroBurnRow);
+        add(metricRow("vvv-staking-emissions", "vvv", "vvv_emission_rate_per_second_onchain", emissionRatePerSecond, "VVV/s",
+          "Base JSON-RPC · staking contract emissionRatePerSecond()", "https://basescan.org/address/" + staking, "https://venice.ai/faqs/all",
+          "Exact current emissionRatePerSecond() read from the documented VVV staking contract. This is an issuance rate, not realized minting, not protocol revenue, and not a cash distribution to holders.",
+          "onchain_metric", now, null, { network: "Base", staking_contract: staking, function_selector: "0xa80152d6", decimals: 18 },
+          { raw_emission_rate_per_second: emissionRateHex }));
+        add(metricRow("vvv-staking-emissions", "vvv", "vvv_annualized_emission_rate_onchain", annualizedEmissionRate, "VVV/year",
+          "Base JSON-RPC · staking contract emissionRatePerSecond()", "https://basescan.org/address/" + staking, "https://venice.ai/faqs/all",
+          "Annualized current emission rate = emissionRatePerSecond() × 31,536,000 seconds. It is a forward rate snapshot, not actual issuance over the year; actual minted VVV must be measured from Transfer events from the zero address.",
+          "onchain_metric", now, null, { network: "Base", staking_contract: staking, function_selector: "0xa80152d6", seconds_per_year: 31536000 },
+          { raw_emission_rate_per_second: emissionRateHex }));
         add(metricRow("vvv-staking-emissions", "vvv", "vvv_staking_contract_balance_onchain", stakedBalance, "VVV",
           "Base JSON-RPC · VVV ERC-20", "https://mainnet.base.org", "https://venice.ai/faqs/all",
           "Exact balanceOf() read for the staking contract address identified by Venice. Contract-held balance is a staking-custody proxy, not a unique-staker count and may include other contract-held balances or reward inventory.",
@@ -257,24 +280,37 @@ Deno.serve(async (req: Request) => {
         const token = "0xacfe6019ed1a7dc6f7b508c02d1b04ec88cc21bf", baseUrl = "https://rpc.nodeflare.app/base/public";
         const transferTopic = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
         const zeroTopic = "0x0000000000000000000000000000000000000000000000000000000000000000";
+        const emissionTopic = "0xffcc630bf88a67ba7c8b27440787c31777ae923aee1e9bbd0127feea56da2cd0";
         const latestBlock = Number(BigInt(await rpcCallFallback([baseUrl, "https://base.api.onfinality.io/public", "https://base.nodely.dev", "https://mainnet.base.org"], "eth_blockNumber", [])));
         const state = await readSyncState("vvv-burns-backfill");
-        const startBlock = state?.last_block !== null && state?.last_block !== undefined ? Number(state.last_block) + 1 : 25000000;
-        const backfillEnd = Math.min(latestBlock, startBlock + 4999), liveStart = Math.max(25000000, latestBlock - 3999);
+        const startBlock = state?.last_block !== null && state?.last_block !== undefined ? Number(state.last_block) + 1 : 53000000;
+        const backfillEnd = Math.min(latestBlock, startBlock + 9999), liveStart = Math.max(53000000, latestBlock - 3999);
         const ranges = startBlock <= backfillEnd ? [[startBlock, backfillEnd], [liveStart, latestBlock]] : [[liveStart, latestBlock]];
         const seenLogs = new Map<string, any>();
         for (const [from, to] of ranges) {
-          const [burnLogs, mintLogs] = await Promise.all([
+          const [burnLogs, mintLogs, emissionLogs] = await Promise.all([
             rpcCallFallback([baseUrl, "https://base.api.onfinality.io/public", "https://base.nodely.dev", "https://mainnet.base.org"], "eth_getLogs", [{ address: token, fromBlock: "0x" + from.toString(16), toBlock: "0x" + to.toString(16), topics: [transferTopic, null, zeroTopic] }]),
-            rpcCall(baseUrl, "eth_getLogs", [{ address: token, fromBlock: "0x" + from.toString(16), toBlock: "0x" + to.toString(16), topics: [transferTopic, zeroTopic] }])
+            rpcCallFallback([baseUrl, "https://base.api.onfinality.io/public", "https://base.nodely.dev", "https://mainnet.base.org"], "eth_getLogs", [{ address: token, fromBlock: "0x" + from.toString(16), toBlock: "0x" + to.toString(16), topics: [transferTopic, zeroTopic] }]),
+            rpcCallFallback([baseUrl, "https://base.api.onfinality.io/public", "https://base.nodely.dev", "https://mainnet.base.org"], "eth_getLogs", [{ address: staking, fromBlock: "0x" + from.toString(16), toBlock: "0x" + to.toString(16), topics: [emissionTopic] }])
           ]);
-          for (const log of [...(burnLogs || []), ...(mintLogs || [])]) seenLogs.set(log.transactionHash + "|" + parseInt(log.logIndex, 16), log);
+          for (const log of [...(burnLogs || []), ...(mintLogs || []), ...(emissionLogs || [])]) seenLogs.set(log.transactionHash + "|" + parseInt(log.logIndex, 16), log);
         }
         const logs = [...seenLogs.values()], blockNums = [...new Set(logs.map((x: any) => x.blockNumber))], blockTimes = new Map<string, string>();
         await Promise.all(blockNums.map(async (hex: string) => {
           try { const b = await rpcCallFallback([baseUrl, "https://base.api.onfinality.io/public", "https://base.nodely.dev", "https://mainnet.base.org"], "eth_getBlockByNumber", [hex, false]); if (b?.timestamp) blockTimes.set(hex, new Date(Number(BigInt(b.timestamp)) * 1000).toISOString()); } catch {}
         }));
         for (const log of logs) {
+          if (String(log.topics?.[0] || "").toLowerCase() === emissionTopic) {
+            const rateRaw = BigInt(log.data || "0x0");
+            addEvent({ asset_id: "vvv", mechanism_id: "vvv-staking-emissions", chain: "Base", event_type: "staking_change",
+              tx_hash: log.transactionHash, event_index: parseInt(log.logIndex, 16), block_height: Number(BigInt(log.blockNumber)),
+              observed_at: blockTimes.get(log.blockNumber) || now, amount: formatUnitsExact(rateRaw, 18), unit: "VVV/s",
+              source: "Base JSON-RPC · VVV EmissionRateUpdated event", source_url: "https://venice.ai/faqs/all", evidence_grade: "high",
+              methodology: "Verified EmissionRateUpdated event from the documented VVV staking contract. The value is the new nominal VVV-per-second issuance rate; it is not realized minting, protocol revenue, or holder cashflow.",
+              coverage: { network: "Base", staking_contract: staking, event_signature: emissionTopic, rate_unit: "VVV/s", history_start_block: 53000000 },
+              payload: { raw_emission_rate_per_second: log.data, block_hash: log.blockHash } });
+            continue;
+          }
           const from = "0x" + String(log.topics?.[1] || "").slice(-40), to = "0x" + String(log.topics?.[2] || "").slice(-40), raw = BigInt(log.data || "0x0");
           const isBurn = to.toLowerCase() === "0x0000000000000000000000000000000000000000" && from.toLowerCase() !== "0x0000000000000000000000000000000000000000";
           const isMint = from.toLowerCase() === "0x0000000000000000000000000000000000000000" && to.toLowerCase() !== "0x0000000000000000000000000000000000000000";
@@ -284,16 +320,16 @@ Deno.serve(async (req: Request) => {
           addEvent({ asset_id: "vvv", mechanism_id: mechanismId, chain: "Base", event_type: eventType,
             tx_hash: log.transactionHash, event_index: parseInt(log.logIndex, 16), block_height: Number(BigInt(log.blockNumber)),
             observed_at: blockTimes.get(log.blockNumber) || now, amount: formatUnitsExact(raw, 18), unit: "VVV",
-            source: "Base JSON-RPC · VVV ERC-20 supply event", source_url: baseUrl, evidence_grade: "high",
+            source: "Base JSON-RPC · VVV ERC-20 supply event", source_url: "https://venice.ai/token/burns", evidence_grade: "high",
             methodology: isBurn
-              ? "Verified VVV ERC-20 Transfer event with recipient equal to the zero address. This is direct on-chain supply destruction; it does not represent cash paid to holders."
+              ? "Verified VVV ERC-20 Transfer event with recipient equal to the zero address. Venice documents these zero-address transfers as burns; they are burn-sink transfers, not holder cashflow. The token contract totalSupply counter is not decremented by the transfer, so track zero-address balance separately from issued supply."
               : "Verified VVV ERC-20 Transfer event from the zero address. This is direct token issuance; it is not protocol revenue or a cash distribution to holders.",
-            coverage: { network: "Base", token_contract: token, event_signature: transferTopic,
-              supply_effect: isBurn ? "burn" : "mint", zero_address: "0x0000000000000000000000000000000000000000" },
+            coverage: { network: "Base", token_contract: token, event_signature: transferTopic, history_start_block: 53000000,
+              supply_effect: isBurn ? "zero_address_burn_sink_transfer" : "mint", zero_address: "0x0000000000000000000000000000000000000000" },
             payload: { from, to, raw_amount: log.data, block_hash: log.blockHash } });
         }
         if (startBlock <= backfillEnd) await saveSyncState({ collector_key: "vvv-burns-backfill", asset_id: "vvv", last_block: backfillEnd,
-          cursor_value: null, updated_at: now, metadata: { start_block: 25000000, last_range_from: startBlock, last_range_to: backfillEnd,
+          cursor_value: null, updated_at: now, metadata: { start_block: 53000000, last_range_from: startBlock, last_range_to: backfillEnd,
             latest_block_seen: latestBlock, backfill_complete: backfillEnd >= latestBlock } });
         else if (!state) await saveSyncState({ collector_key: "vvv-burns-backfill", asset_id: "vvv", last_block: latestBlock,
           cursor_value: null, updated_at: now, metadata: { start_block: 25000000, latest_block_seen: latestBlock, backfill_complete: true } });
