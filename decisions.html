@@ -36,14 +36,25 @@ function protocolContext(assetId){
  const mapped=protocols.filter(p=>p.watchlist_asset_id===assetId);
  if(!mapped.length)return '<div class="reason"><b>PROTOCOL CONTEXT</b><div class="muted small">No protocol mapping is configured for this asset. Missing evidence is not zero.</div></div>';
  return mapped.map(p=>{
-  const seen=new Set(),rows=protocolObservations.filter(o=>o.protocol_id===p.protocol_id).filter(o=>{const k=o.metric+"|"+(o.window_label||"");if(seen.has(k))return false;seen.add(k);return true;}).slice(0,18);
+  const grouped=new Map();
+  for(const o of protocolObservations.filter(o=>o.protocol_id===p.protocol_id)){
+   const k=o.metric+"|"+(o.window_label||"snapshot");
+   if(!grouped.has(k))grouped.set(k,[]);
+   if(grouped.get(k).length<3)grouped.get(k).push(o);
+  }
+  const rows=[...grouped.values()].flat().sort((a,b)=>Date.parse(b.observed_at)-Date.parse(a.observed_at));
   const items=rows.map(o=>{
    const value=Number(o.value),formatted=o.unit==="USD"?new Intl.NumberFormat("en-US",{style:"currency",currency:"USD",notation:"compact",maximumFractionDigits:2}).format(value):value.toLocaleString("en-US")+" "+(o.unit||"");
    const source=safeHref(o.source_url),method=safeHref(o.methodology_url);
-   return '<div class="reason"><b>'+esc(o.metric.replace(/_/g," "))+'</b>: '+esc(formatted)+' · '+esc(o.window_label||"snapshot")+' · '+esc(new Date(o.observed_at).toLocaleString())+' · '+esc((o.quality_grade||"unrated").toUpperCase())+(source?' · <a target="_blank" rel="noopener noreferrer" href="'+esc(source)+'">source</a>':"")+(method?' · <a target="_blank" rel="noopener noreferrer" href="'+esc(method)+'">methodology</a>':"")+'</div>';
+   const history=grouped.get(o.metric+"|"+(o.window_label||"snapshot"))||[];
+   const idx=history.findIndex(x=>x.id===o.id||x.observed_at===o.observed_at);
+   const prior=idx===0?history[1]:null;
+   const delta=prior&&Number(prior.value)!==0?((value/Number(prior.value)-1)*100):null;
+   const trend=delta===null?"":' · Δ vs prior snapshot '+(delta>0?"+":"")+delta.toFixed(1)+"%";
+   return '<div class="reason"><b>'+esc(o.metric.replace(/_/g," "))+'</b>: '+esc(formatted)+' · '+esc(o.window_label||"snapshot")+' · '+esc(new Date(o.observed_at).toLocaleString())+' · '+esc((o.quality_grade||"unrated").toUpperCase())+esc(trend)+(source?' · <a target="_blank" rel="noopener noreferrer" href="'+esc(source)+'">source</a>':"")+(method?' · <a target="_blank" rel="noopener noreferrer" href="'+esc(method)+'">methodology</a>':"")+'</div>';
   }).join("");
   const href=safeHref(p.official_url);
-  return '<div class="reason"><b>PROTOCOL CONTEXT — NOT TOKEN VALUE CAPTURE</b><div>'+esc(p.protocol_name)+' · '+esc(p.chain_scope||"chain scope unspecified")+' · linkage: '+esc(p.token_linkage_status)+'</div><div class="muted small">'+esc(p.relationship_note)+'</div>'+(href?'<div class="small"><a target="_blank" rel="noopener noreferrer" href="'+esc(href)+'">Official project site</a></div>':"")+(items||'<div class="muted small">No scheduled evidence snapshot available yet.</div>')+'<div class="muted small">Protocol-level figures are not included in this asset’s evidence score or verdict.</div></div>';
+  return '<div class="reason"><b>PROTOCOL CONTEXT — NOT TOKEN VALUE CAPTURE</b><div>'+esc(p.protocol_name)+' · '+esc(p.chain_scope||"chain scope unspecified")+' · linkage: '+esc(p.token_linkage_status)+'</div><div class="muted small">'+esc(p.relationship_note)+'</div>'+(href?'<div class="small"><a target="_blank" rel="noopener noreferrer" href="'+esc(href)+'">Official project site</a></div>':"")+(items?'<div class="muted small">Latest three historical snapshots per metric/window; rolling windows are sampled on the 12-hour collector schedule.</div>'+items:'<div class="muted small">No scheduled evidence snapshot available yet.</div>')+'<div class="muted small">Protocol-level figures are not included in this asset’s evidence score or verdict.</div></div>';
  }).join("");
 }
 function show(x){$("detail").innerHTML='<div class="panel"><div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap"><b>'+esc(x.asset_id)+' · '+esc(x.verdict)+'</b><span class="tag">As of '+esc(new Date(x.as_of).toLocaleString())+'</span></div><div class="reason"><b>Why this verdict?</b><ul>'+(x.reasons||[]).map(r=>'<li>'+esc(r)+'</li>').join("")+'</ul></div>'+protocolContext(x.asset_id)+'<div class="reason"><b>Relevant headlines</b>'+(x.catalysts||[]).map(n=>'<p><a target="_blank" rel="noopener" href="'+esc(n.url)+'">'+esc(n.source+": "+n.title)+'</a> <span class="muted small">('+esc(n.category)+", "+esc(n.sentiment)+")</span></p>").join("")||'<p class="muted">No headline match found. Absence of headlines is not proof of no catalyst.</p>'+'</div><div class="reason"><b>What we still need</b><ul>'+(x.missing_evidence||[]).map(m=>'<li>'+esc(m)+'</li>').join("")+'</ul></div><div class="muted small">Confidence: '+esc(x.confidence)+' · market score is not a return probability · execution mode: PAPER ONLY</div></div>';}
