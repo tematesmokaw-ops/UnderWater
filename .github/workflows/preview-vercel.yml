@@ -1,7 +1,7 @@
 name: ATLAS Preview Tests
 on:
   push:
-    branches: [agent-research-loop]
+    branches: [agent-research-final]
   workflow_dispatch:
 
 permissions:
