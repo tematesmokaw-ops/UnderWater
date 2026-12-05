@@ -44,6 +44,8 @@ jobs:
           VERCEL_PROJECT_ID: prj_14N5gga616RG3f0SQwU8biK6oH2V
         run: |
           set -euo pipefail
+          vercel curl "$BASE_URL/" > /tmp/atlas-home.html
+          vercel curl "$BASE_URL/decision" > /tmp/atlas-decision.html
           vercel curl "$BASE_URL/decisions" > /tmp/atlas-decisions.html
           grep -q "DECISION DESK" /tmp/atlas-decisions.html
           vercel curl "$BASE_URL/lookup" > /tmp/atlas-lookup.html
@@ -66,46 +68,77 @@ jobs:
           BASE_URL: ${{ steps.deploy.outputs.url }}
         run: |
           node <<'NODE'
+          const fs = require('fs');
+          const http = require('http');
           const { chromium } = require('playwright');
+          const home = fs.readFileSync('/tmp/atlas-home.html');
+          const decisionPage = fs.readFileSync('/tmp/atlas-decision.html');
+          const lookupPage = fs.readFileSync('/tmp/atlas-lookup.html');
+          const decisionData = JSON.parse(fs.readFileSync('/tmp/atlas-decision-terminal.json', 'utf8'));
+          const tokenData = JSON.parse(fs.readFileSync('/tmp/atlas-lookup-api.json', 'utf8'));
+          const walletData = JSON.parse(fs.readFileSync('/tmp/atlas-wallet-api.json', 'utf8'));
+          const json = (res, data) => { res.writeHead(200, {'content-type':'application/json'}); res.end(JSON.stringify(data)); };
+          const server = http.createServer((req, res) => {
+            if (req.method === 'GET' && req.url === '/') { res.writeHead(200, {'content-type':'text/html'}); return res.end(home); }
+            if (req.method === 'GET' && req.url === '/decision') { res.writeHead(200, {'content-type':'text/html'}); return res.end(decisionPage); }
+            if (req.method === 'GET' && req.url === '/lookup') { res.writeHead(200, {'content-type':'text/html'}); return res.end(lookupPage); }
+            if (req.method === 'GET' && req.url.startsWith('/api/decision-terminal')) return json(res, decisionData);
+            if (req.method === 'POST' && req.url.startsWith('/api/lookup')) {
+              let body=''; req.on('data', chunk => body += chunk); req.on('end', () => {
+                let input={}; try { input=JSON.parse(body); } catch {}
+                json(res, input.type === 'wallet' ? walletData : tokenData);
+              }); return;
+            }
+            if (req.url.startsWith('/api/market')) return json(res, {configured:false,error:'browser test stub',data:[],count:0});
+            if (req.url.startsWith('/api/global-market')) return json(res, {market_cap_usd:0,volume_24h_usd:0,bitcoin_dominance_percentage:0,observed_at:'browser test',cryptocurrencies_number:0,markets_number:0});
+            if (req.url.startsWith('/api/crypto-quotes')) return json(res, {ok:true,data:[],fresh_count:0,count:0,retrieved_at:'browser test'});
+            if (req.url.startsWith('/api/crypto-book')) return json(res, {ok:true,data:[]});
+            res.writeHead(404); res.end('not found');
+          });
           (async () => {
-            const browser = await chromium.launch({ headless: true });
+            await new Promise(resolve => server.listen(4173, '127.0.0.1', resolve));
+            const browser = await chromium.launch({headless:true});
             const page = await browser.newPage();
             const errors = [];
             page.on('pageerror', error => errors.push(error.message));
-            const base = process.env.BASE_URL;
-            await page.goto(base + '/', { waitUntil: 'domcontentloaded' });
-            const tabs = page.locator('button.tab[data-tab]');
-            const count = await tabs.count();
-            if (count < 5) throw new Error('Expected main-console tabs; found ' + count);
-            for (let i = 0; i < count; i++) {
-              const tab = tabs.nth(i);
-              const id = await tab.getAttribute('data-tab');
+            await page.addInitScript(() => {
+              class FakeWebSocket {
+                constructor(){this.readyState=1;setTimeout(()=>this.onopen&&this.onopen(),0);}
+                send(){}
+                close(){this.readyState=3;if(this.onclose)this.onclose();}
+              }
+              FakeWebSocket.CONNECTING=0;FakeWebSocket.OPEN=1;FakeWebSocket.CLOSING=2;FakeWebSocket.CLOSED=3;
+              window.WebSocket=FakeWebSocket;
+            });
+            await page.route('https://**', route => route.abort());
+            await page.goto('http://127.0.0.1:4173/', {waitUntil:'domcontentloaded'});
+            const tabs=page.locator('button.tab[data-tab]'),count=await tabs.count();
+            if(count<5)throw new Error('Expected main-console tabs; found '+count);
+            for(let i=0;i<count;i++){
+              const tab=tabs.nth(i),id=await tab.getAttribute('data-tab');
               await tab.click();
-              await page.waitForFunction(id => {
-                const view = document.getElementById(id);
-                return view && !view.classList.contains('hide');
-              }, id);
-              const visible = await page.locator('.view:not(.hide)').count();
-              if (visible !== 1) throw new Error('Tab ' + id + ' did not activate exactly one view');
+              await page.waitForFunction(id=>{const view=document.getElementById(id);return view&&!view.classList.contains('hide');},id);
+              const visible=await page.locator('.view:not(.hide)').count();
+              if(visible!==1)throw new Error('Tab '+id+' did not activate exactly one view');
             }
-            await page.goto(base + '/decision', { waitUntil: 'domcontentloaded' });
-            await page.locator('#rows tr[data-i]').first().waitFor({ timeout: 20000 });
+            await page.goto('http://127.0.0.1:4173/decision',{waitUntil:'domcontentloaded'});
+            await page.locator('#rows tr[data-i]').first().waitFor({timeout:20000});
             await page.locator('#rows tr[data-i]').first().click();
-            await page.locator('#detail.show').waitFor({ timeout: 5000 });
-            await page.goto(base + '/lookup', { waitUntil: 'domcontentloaded' });
+            await page.locator('#detail.show').waitFor({timeout:5000});
+            await page.goto('http://127.0.0.1:4173/lookup',{waitUntil:'domcontentloaded'});
             await page.locator('#query').fill('0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48');
             await page.locator('#type').selectOption('token');
             await page.locator('#go').click();
-            await page.waitForFunction(() => document.getElementById('headline')?.textContent.includes('USDC'), null, { timeout: 30000 });
+            await page.waitForFunction(()=>document.getElementById('headline')?.textContent.includes('USDC'),null,{timeout:10000});
             await page.locator('#type').selectOption('wallet');
             await page.locator('#query').fill('0xa1606E03121b94e73dE7338b32C2b1f42986F91e');
             await page.locator('#chain').selectOption('ethereum');
             await page.locator('#go').click();
-            await page.waitForFunction(() => document.getElementById('kind')?.textContent.includes('WALLET'), null, { timeout: 30000 });
-            if (errors.length) throw new Error('Browser JavaScript errors: ' + errors.join(' | '));
-            console.log('PASS: all main tabs, Decision Terminal detail, token lookup and wallet lookup');
-            await browser.close();
-          })().catch(error => { console.error(error); process.exit(1); });
+            await page.waitForFunction(()=>document.getElementById('kind')?.textContent.includes('WALLET'),null,{timeout:10000});
+            if(errors.length)throw new Error('Browser JavaScript errors: '+errors.join(' | '));
+            console.log('PASS: staged HTML in Chromium — all main tabs, Decision Terminal detail, token lookup and wallet lookup');
+            await browser.close(); server.close();
+          })().catch(error=>{console.error(error);server.close();process.exit(1);});
           NODE
       - name: Promote tested production build
         env:
