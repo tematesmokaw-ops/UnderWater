@@ -256,7 +256,7 @@ module.exports=async function handler(req,res){
         :{observations:[],unavailable:assets.map(a=>a.symbol),source:"Crypto.com",error:"Invalid public ticker response"};
     }
     const byAsset=new Map(),mergedObservations=new Map();
-    for(const o of [...fundamentals,...volumeHistory,...derivativesHistory,...observations,...liveMarket.observations]){
+    for(const o of [...fundamentals,...volumeHistory,...derivativesHistory,...holderHistory,...observations,...liveMarket.observations]){
       if(!o.asset_id)continue;
       const key=[o.asset_id,o.metric,o.observed_at].join("|");
       if(!mergedObservations.has(key))mergedObservations.set(key,o);
