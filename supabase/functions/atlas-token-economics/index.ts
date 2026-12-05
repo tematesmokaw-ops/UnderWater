@@ -280,6 +280,7 @@ Deno.serve(async (req: Request) => {
         const token = "0xacfe6019ed1a7dc6f7b508c02d1b04ec88cc21bf", baseUrl = "https://rpc.nodeflare.app/base/public";
         const transferTopic = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
         const zeroTopic = "0x0000000000000000000000000000000000000000000000000000000000000000";
+        const emissionTopic = "0xffcc630bf88a67ba7c8b27440787c31777ae923aee1e9bbd0127feea56da2cd0";
         const latestBlock = Number(BigInt(await rpcCallFallback([baseUrl, "https://base.api.onfinality.io/public", "https://base.nodely.dev", "https://mainnet.base.org"], "eth_blockNumber", [])));
         const state = await readSyncState("vvv-burns-backfill");
         const startBlock = state?.last_block !== null && state?.last_block !== undefined ? Number(state.last_block) + 1 : 53000000;
@@ -287,17 +288,29 @@ Deno.serve(async (req: Request) => {
         const ranges = startBlock <= backfillEnd ? [[startBlock, backfillEnd], [liveStart, latestBlock]] : [[liveStart, latestBlock]];
         const seenLogs = new Map<string, any>();
         for (const [from, to] of ranges) {
-          const [burnLogs, mintLogs] = await Promise.all([
+          const [burnLogs, mintLogs, emissionLogs] = await Promise.all([
             rpcCallFallback([baseUrl, "https://base.api.onfinality.io/public", "https://base.nodely.dev", "https://mainnet.base.org"], "eth_getLogs", [{ address: token, fromBlock: "0x" + from.toString(16), toBlock: "0x" + to.toString(16), topics: [transferTopic, null, zeroTopic] }]),
-            rpcCall(baseUrl, "eth_getLogs", [{ address: token, fromBlock: "0x" + from.toString(16), toBlock: "0x" + to.toString(16), topics: [transferTopic, zeroTopic] }])
+            rpcCallFallback([baseUrl, "https://base.api.onfinality.io/public", "https://base.nodely.dev", "https://mainnet.base.org"], "eth_getLogs", [{ address: token, fromBlock: "0x" + from.toString(16), toBlock: "0x" + to.toString(16), topics: [transferTopic, zeroTopic] }]),
+            rpcCallFallback([baseUrl, "https://base.api.onfinality.io/public", "https://base.nodely.dev", "https://mainnet.base.org"], "eth_getLogs", [{ address: staking, fromBlock: "0x" + from.toString(16), toBlock: "0x" + to.toString(16), topics: [emissionTopic] }])
           ]);
-          for (const log of [...(burnLogs || []), ...(mintLogs || [])]) seenLogs.set(log.transactionHash + "|" + parseInt(log.logIndex, 16), log);
+          for (const log of [...(burnLogs || []), ...(mintLogs || []), ...(emissionLogs || [])]) seenLogs.set(log.transactionHash + "|" + parseInt(log.logIndex, 16), log);
         }
         const logs = [...seenLogs.values()], blockNums = [...new Set(logs.map((x: any) => x.blockNumber))], blockTimes = new Map<string, string>();
         await Promise.all(blockNums.map(async (hex: string) => {
           try { const b = await rpcCallFallback([baseUrl, "https://base.api.onfinality.io/public", "https://base.nodely.dev", "https://mainnet.base.org"], "eth_getBlockByNumber", [hex, false]); if (b?.timestamp) blockTimes.set(hex, new Date(Number(BigInt(b.timestamp)) * 1000).toISOString()); } catch {}
         }));
         for (const log of logs) {
+          if (String(log.topics?.[0] || "").toLowerCase() === emissionTopic) {
+            const rateRaw = BigInt(log.data || "0x0");
+            addEvent({ asset_id: "vvv", mechanism_id: "vvv-staking-emissions", chain: "Base", event_type: "staking_change",
+              tx_hash: log.transactionHash, event_index: parseInt(log.logIndex, 16), block_height: Number(BigInt(log.blockNumber)),
+              observed_at: blockTimes.get(log.blockNumber) || now, amount: formatUnitsExact(rateRaw, 18), unit: "VVV/s",
+              source: "Base JSON-RPC · VVV EmissionRateUpdated event", source_url: "https://venice.ai/faqs/all", evidence_grade: "high",
+              methodology: "Verified EmissionRateUpdated event from the documented VVV staking contract. The value is the new nominal VVV-per-second issuance rate; it is not realized minting, protocol revenue, or holder cashflow.",
+              coverage: { network: "Base", staking_contract: staking, event_signature: emissionTopic, rate_unit: "VVV/s", history_start_block: 53000000 },
+              payload: { raw_emission_rate_per_second: log.data, block_hash: log.blockHash } });
+            continue;
+          }
           const from = "0x" + String(log.topics?.[1] || "").slice(-40), to = "0x" + String(log.topics?.[2] || "").slice(-40), raw = BigInt(log.data || "0x0");
           const isBurn = to.toLowerCase() === "0x0000000000000000000000000000000000000000" && from.toLowerCase() !== "0x0000000000000000000000000000000000000000";
           const isMint = from.toLowerCase() === "0x0000000000000000000000000000000000000000" && to.toLowerCase() !== "0x0000000000000000000000000000000000000000";
