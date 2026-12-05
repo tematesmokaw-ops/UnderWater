@@ -33,6 +33,17 @@ async function dbRead(path:string) {
   if(!r.ok) throw new Error("DB read "+r.status+" "+(await r.text()).slice(0,350));
   return await r.json();
 }
+async function dbInsertOnly(path:string,rows:Record<string,unknown>[],conflict:string) {
+ if(!rows.length)return 0;
+ let inserted=0;
+ for(let i=0;i<rows.length;i+=100){
+  const url=SUPABASE_URL+"/rest/v1/"+path+"?on_conflict="+encodeURIComponent(conflict);
+  const r=await fetch(url,{method:"POST",headers:{...headers(),"Content-Type":"application/json",Prefer:"resolution=ignore-duplicates,return=representation"},body:JSON.stringify(rows.slice(i,i+100)),signal:timeout()});
+  if(!r.ok)throw new Error("DB insert "+path+" HTTP "+r.status+" "+(await r.text()).slice(0,200));
+  const result=await r.json();if(Array.isArray(result))inserted+=result.length;
+ }
+ return inserted;
+}
 async function dbWrite(path:string,rows:Record<string,unknown>[],conflict?:string) {
   if(!rows.length)return 0;
   let count=0;
@@ -362,7 +373,7 @@ Deno.serve(async(req)=>{
 
   const byAsset=new Map<string,any[]>();for(const item of news){if(item.asset_id){if(!byAsset.has(item.asset_id))byAsset.set(item.asset_id,[]);byAsset.get(item.asset_id)!.push({source:item.source,title:item.title,url:item.url,published_at:item.published_at,category:item.category,sentiment:item.sentiment,classification:"headline lead only"});}}
   for(const b of briefs){b.catalysts=(byAsset.get(b.asset_id)||[]).slice(0,5);if(b.catalysts.length)b.reasons.push("Headline matches found: "+b.catalysts.length+". Treat as leads; causal attribution is not established.");}
-  const newsWritten=await dbWrite("atlas_news_events",news,"content_hash");
+  const newsWritten=await dbInsertOnly("atlas_news_events",news,"content_hash");
   const latestBriefs=await dbRead("atlas_decision_briefs?select=asset_id,as_of&order=as_of.desc&limit=100");
   const briefLatestAt=new Map<string,number>();
   for(const x of latestBriefs){const t=Date.parse(x.as_of||"");if(Number.isFinite(t))briefLatestAt.set(x.asset_id,Math.max(briefLatestAt.get(x.asset_id)||0,t));}
@@ -372,8 +383,21 @@ Deno.serve(async(req)=>{
   const derivativesWritten=await dbWrite("atlas_observations",derivatives.rows||[],"asset_id,source,metric,observed_at");
   const holderRowsWritten=await dbWrite("atlas_observations",holders.rows||[],"asset_id,source,metric,observed_at");
   const briefsWritten=await dbWrite("atlas_decision_briefs",briefsToWrite,"asset_id,as_of");
-  const alertsCreated=await dbWrite("atlas_alerts",alerts,"dedupe_key");
-  const run={started_at:started,finished_at:new Date().toISOString(),status:errors.length?"partial":"success",assets_seen:assets.length,quotes_written:quotesWritten,briefs_written:briefsWritten,news_written:newsWritten,errors,metadata:{matched_quotes:matched,market_provider:"Crypto.com",news_sources:["CoinDesk","Decrypt"],market_regime:regime,alerts_created:alertsCreated,fundamentals_protocols:fundamentals.protocols||0,fundamentals_written:fundamentalsWritten,briefs_considered:briefs.length,briefs_skipped:briefs.length-briefsToWrite.length,fundamentals_skipped:Boolean(fundamentals.skipped),fundamentals_errors:fundamentals.errors||[],fundamentals_warnings:fundamentals.warnings||[],derivatives_pairs:derivatives.pairs||0,derivatives_written:derivativesWritten,derivatives_skipped:Boolean(derivatives.skipped),derivatives_unavailable:derivatives.unavailable||[],derivatives_errors:derivatives.errors||[],holder_tokens:holders.tokens||0,holder_rows_written:holderRowsWritten,holder_skipped:Boolean(holders.skipped),holder_unavailable:holders.unavailable||[],holder_errors:holders.errors||[],token_economics_written:tokenEconomics.observations_written||0,token_economics_events_written:tokenEconomics.events_written||0,token_economics_warnings:tokenEconomics.warnings||[],token_economics_error:tokenEconomics.error||null,execution_mode:"PAPER_ONLY"}};
+  const alertsCreated=await dbInsertOnly("atlas_alerts",alerts,"dedupe_key");
+  const finishedAt=new Date().toISOString();
+  const rssErrors=errors.filter(x=>/RSS|CoinDesk|Decrypt/i.test(x));
+  const providerHealth=[
+   {provider:"Crypto.com",status:matched<assets.filter((x:any)=>x.identity_status==="verified"&&x.identity_gate!==true).length?"partial":"success",requests_made:1,rows_written:quotesWritten,http_429_count:0,retry_count:0,error_summary:null,metadata:{matched_quotes:matched,eligible_assets:assets.filter((x:any)=>x.identity_status==="verified"&&x.identity_gate!==true).length}},
+   {provider:"CoinDesk + Decrypt RSS",status:rssErrors.length?"partial":"success",requests_made:2,rows_written:newsWritten,http_429_count:rssErrors.filter(x=>/429/.test(x)).length,retry_count:0,error_summary:rssErrors.join(" | ").slice(0,500)||null,metadata:{items_seen:news.length}},
+   {provider:"DefiLlama",status:fundamentals.skipped?"skipped":(fundamentals.errors||[]).length||(fundamentals.warnings||[]).length?"partial":"success",requests_made:fundamentals.requests||0,rows_written:fundamentalsWritten,http_429_count:(fundamentals.errors||[]).filter((x:string)=>/429/.test(x)).length,retry_count:0,error_summary:[...(fundamentals.errors||[]),...(fundamentals.warnings||[])].join(" | ").slice(0,500)||null,metadata:{protocols:fundamentals.protocols||0,skipped:Boolean(fundamentals.skipped)}},
+   {provider:"Binance Futures",status:derivatives.skipped?"skipped":(derivatives.errors||[]).length?"partial":"success",requests_made:derivatives.requests||0,rows_written:derivativesWritten,http_429_count:(derivatives.errors||[]).filter((x:string)=>/429/.test(x)).length,retry_count:0,error_summary:(derivatives.errors||[]).join(" | ").slice(0,500)||null,metadata:{pairs:derivatives.pairs||0,unavailable:derivatives.unavailable||[],skipped:Boolean(derivatives.skipped)}},
+   {provider:"Blockscout",status:holders.skipped?"skipped":(holders.errors||[]).length?"partial":"success",requests_made:holders.requests||0,rows_written:holderRowsWritten,http_429_count:(holders.errors||[]).filter((x:string)=>/429/.test(x)).length,retry_count:0,error_summary:(holders.errors||[]).join(" | ").slice(0,500)||null,metadata:{tokens:holders.tokens||0,unavailable:holders.unavailable||[],skipped:Boolean(holders.skipped)}},
+   {provider:"Token economics RPCs",status:tokenEconomics.error?"failed":(tokenEconomics.warnings||[]).length?"partial":"success",requests_made:1,rows_written:(tokenEconomics.observations_written||0)+(tokenEconomics.events_written||0),http_429_count:(tokenEconomics.warnings||[]).filter((x:string)=>/429/.test(x)).length,retry_count:0,error_summary:([tokenEconomics.error,...(tokenEconomics.warnings||[])].filter(Boolean).join(" | ")).slice(0,500)||null,metadata:{observations_written:tokenEconomics.observations_written||0,events_written:tokenEconomics.events_written||0,sources:tokenEconomics.sources||[]}}
+  ];
+  const providerRuns=providerHealth.map(p=>({provider:p.provider,job_name:"atlas-agent-loop",started_at:started,finished_at:finishedAt,status:p.status,requests_made:p.requests_made||0,rows_written:p.rows_written||0,http_429_count:p.http_429_count||0,retry_count:p.retry_count||0,error_summary:p.error_summary,metadata:p.metadata||{}}));
+  const providerRunsWritten=await dbWrite("atlas_provider_runs",providerRuns);
+  const runStatus=errors.length||providerHealth.some(p=>p.status==="partial"||p.status==="failed")?"partial":"success";
+  const run={started_at:started,finished_at:finishedAt,status:runStatus,assets_seen:assets.length,quotes_written:quotesWritten,briefs_written:briefsWritten,news_written:newsWritten,errors,metadata:{provider_runs_written:providerRunsWritten,provider_health:providerHealth,matched_quotes:matched,market_provider:"Crypto.com",news_sources:["CoinDesk","Decrypt"],market_regime:regime,alerts_created:alertsCreated,fundamentals_protocols:fundamentals.protocols||0,fundamentals_written:fundamentalsWritten,briefs_considered:briefs.length,briefs_skipped:briefs.length-briefsToWrite.length,fundamentals_skipped:Boolean(fundamentals.skipped),fundamentals_errors:fundamentals.errors||[],fundamentals_warnings:fundamentals.warnings||[],derivatives_pairs:derivatives.pairs||0,derivatives_written:derivativesWritten,derivatives_skipped:Boolean(derivatives.skipped),derivatives_unavailable:derivatives.unavailable||[],derivatives_errors:derivatives.errors||[],holder_tokens:holders.tokens||0,holder_rows_written:holderRowsWritten,holder_skipped:Boolean(holders.skipped),holder_unavailable:holders.unavailable||[],holder_errors:holders.errors||[],token_economics_written:tokenEconomics.observations_written||0,token_economics_events_written:tokenEconomics.events_written||0,token_economics_warnings:tokenEconomics.warnings||[],token_economics_error:tokenEconomics.error||null,execution_mode:"PAPER_ONLY"}};
   await dbWrite("atlas_agent_runs",[run]);
   return new Response(JSON.stringify({ok:true,...run,market_regime:regime,source:"LIVE_PUBLIC_DATA",execution:"PAPER_ONLY"}),{headers:{"Content-Type":"application/json"}});
  }catch(e){return new Response(JSON.stringify({ok:false,error:String((e as Error).message||e)}),{status:502,headers:{"Content-Type":"application/json"}});}

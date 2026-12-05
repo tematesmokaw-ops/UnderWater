@@ -29,7 +29,8 @@ function render(d){
  for(const n of d.news||[])feed.push({kind:n.sentiment==="negative"?"negative":n.sentiment==="positive"?"positive":"",title:n.source+" · "+n.title,body:n.category+" · "+(n.asset_id||"market-wide")+" · headline lead only",time:n.published_at,url:n.url});
  feed.sort((a,b)=>Date.parse(b.time||0)-Date.parse(a.time||0));
  $("feed").innerHTML=feed.slice(0,35).map(x=>'<div class="event '+x.kind+'"><b>'+esc(x.title)+'</b><div class="muted small">'+esc(x.body)+'</div><div class="muted small">'+(x.time?new Date(x.time).toLocaleString():"")+'</div>'+(x.url?'<a target="_blank" rel="noopener" href="'+esc(x.url)+'">Open source ↗</a>':"")+'</div>').join("")||'<div class="event">No catalyst matches or open alerts.</div>';
- $("health").innerHTML=last?'<b>Last run:</b> '+esc(last.status)+' · '+esc(last.started_at)+'<br><b>Assets:</b> '+esc(last.assets_seen)+' · <b>Quotes:</b> '+esc(last.quotes_written)+' · <b>Briefs:</b> '+esc(last.briefs_written)+' · <b>News:</b> '+esc(last.news_written)+'<br><b>Errors:</b> '+esc((last.errors||[]).join(" | ")||"none")+'<br><b>Market provider:</b> '+esc(last.metadata?.market_provider||"unknown")+' · <b>Regime:</b> '+esc(last.metadata?.market_regime||"unknown"):'No agent run recorded.';
+ const providerHealth=last?.metadata?.provider_health||[];
+ $("health").innerHTML=last?'<b>Last run:</b> '+esc(last.status)+' · '+esc(last.started_at)+'<br><b>Assets:</b> '+esc(last.assets_seen)+' · <b>Quotes:</b> '+esc(last.quotes_written)+' · <b>Briefs:</b> '+esc(last.briefs_written)+' · <b>New headlines:</b> '+esc(last.news_written)+'<br><b>Errors:</b> '+esc((last.errors||[]).join(" | ")||"none")+'<br><b>Market provider:</b> '+esc(last.metadata?.market_provider||"unknown")+' · <b>Regime:</b> '+esc(last.metadata?.market_regime||"unknown")+'<br><b>Provider health:</b> '+esc(providerHealth.map(p=>p.provider+": "+p.status+" ("+p.rows_written+" new rows)").join(" · ")||"Not recorded"):'No agent run recorded.';
 }
 function safeHref(raw){try{const u=new URL(raw);return u.protocol==="https:"?u.href:"";}catch{return "";}}
 function protocolContext(assetId){
@@ -65,7 +66,7 @@ function tokenEconomics(assetId){
  (events.map(e=>{
   const amount=Number(e.amount),formatted=Number.isFinite(amount)?new Intl.NumberFormat("en-US",{maximumFractionDigits:8}).format(amount)+" "+e.unit:String(e.amount)+" "+e.unit;
   const href=e.chain==="Base"?"https://basescan.org/tx/"+encodeURIComponent(e.tx_hash):e.chain==="Solana"?"https://solscan.io/tx/"+encodeURIComponent(e.tx_hash):"";
-  const label=e.event_type==="burn"?"verified zero-address burn":"account movement · not a verified burn";
+  const label=e.event_type==="burn"?(e.chain==="Base"?"verified zero-address burn":"verified SPL burn instruction"):"account movement · not a verified burn";
   return '<div class="reason"><b>'+esc(label)+'</b>: '+esc(formatted)+' · '+esc(e.chain)+' · '+esc(new Date(e.observed_at).toLocaleString())+(href?' · <a target="_blank" rel="noopener noreferrer" href="'+esc(href)+'">transaction</a>':'')+'<div class="muted small">'+esc(e.methodology)+'</div></div>';
  }).join("")||'<div class="muted small">No transaction events ingested yet. Historical backfill may still be running.</div>')+'</div>';
  return '<div class="reason"><b>TOKEN VALUE-CAPTURE EVIDENCE</b><div class="muted small">Mechanism documentation and measured observations are kept separate. Burns reduce supply; they are not cash distributions. Emissions-funded staking rewards are not protocol revenue.</div>'+
