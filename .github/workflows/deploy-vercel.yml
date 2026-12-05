@@ -13,7 +13,7 @@ concurrency:
 
 jobs:
   deploy:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -26,8 +26,25 @@ jobs:
       - name: Install pinned Vercel CLI
         run: npm install --global vercel@68.6.0
       - name: Deploy production
-        run: vercel deploy --prod --yes --scope tematesmokaw-4732
+        id: deploy
+        run: |
+          set -euo pipefail
+          url="$(vercel deploy --prod --yes --scope tematesmokaw-4732)"
+          case "$url" in https://*.vercel.app) ;; *) echo "::error::Unexpected production URL: $url"; exit 1;; esac
+          echo "url=$url" >> "$GITHUB_OUTPUT"
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
           VERCEL_ORG_ID: team_ZX0zznzKa0hov8WM9AVDbPxF
           VERCEL_PROJECT_ID: prj_14N5gga616RG3f0SQwU8biK6oH2V
+      - name: Verify production deployment
+        env:
+          BASE_URL: ${{ steps.deploy.outputs.url }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: team_ZX0zznzKa0hov8WM9AVDbPxF
+          VERCEL_PROJECT_ID: prj_14N5gga616RG3f0SQwU8biK6oH2V
+        run: |
+          set -euo pipefail
+          vercel curl "$BASE_URL/decisions.html" > /tmp/atlas-decisions.html
+          grep -q "DECISION DESK" /tmp/atlas-decisions.html
+          vercel curl "$BASE_URL/api/decision-brief" > /tmp/atlas-decision.json
+          node -e "const d=require('/tmp/atlas-decision.json'); if(!d.configured || !Array.isArray(d.briefs) || d.briefs.length < 1 || d.governance?.live_execution_enabled !== false || d.governance?.order_submission_enabled !== false) process.exit(1); console.log('PASS: production Decision Desk and live read-only API verified; briefs='+d.briefs.length);"
