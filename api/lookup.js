@@ -40,6 +40,7 @@ async function walletEvm(address,chain){
     transactions_sampled:items.length,active_days_in_sample:days.length,activity_dates:days,
     latest_transaction:items[0]?.timestamp||null,top_counterparties:[...counterparties].sort((a,b)=>b[1]-a[1]).slice(0,10).map(([address,transfers])=>({address,transfers})),
     token_balances:tokenBalances,
+    provider_errors:{account:err(account),transactions:err(tx),token_transfers:err(transfers)},
     coverage:"Recent indexed explorer sample only (up to 50 transactions/transfers); active days are not network-wide retention."
   };
 }
@@ -115,7 +116,7 @@ module.exports=async function handler(req,res){
   try{
     if(type==="wallet"||(type==="auto"&&sol)){
       const result=sol?await walletSol(q):await walletEvm(q,CHAINS[chainName]||CHAINS.ethereum);
-      return send(res,200,{ok:true,...result,analyzed_at:new Date().toISOString(),safety:"Read-only public-chain lookup. No wallet connection or signing."});
+      return send(res,200,{ok:true,kind:"wallet",...result,analyzed_at:new Date().toISOString(),safety:"Read-only public-chain lookup. No wallet connection or signing."});
     }
     if(type==="token"||type==="auto"){
       if(!evm&&!sol)return send(res,400,{error:"Token lookup requires an EVM contract or Solana mint address."});
