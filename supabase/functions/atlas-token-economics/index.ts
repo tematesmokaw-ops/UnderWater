@@ -30,6 +30,19 @@ const rpcCallFallback = async (urls: string[], method: string, params: unknown[]
   for (const url of urls) { try { return await rpcCall(url, method, params); } catch (e) { lastError = e; } }
   throw lastError || new Error(method + " RPC unavailable");
 };
+const rpcBatchCallFallback = async (urls: string[], requests: Record<string, unknown>[]) => {
+  let lastError: unknown = null;
+  for (const url of urls) {
+    try {
+      const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify(requests), signal: timeout(12000) });
+      if (!r.ok) throw new Error("eth_getBlockByNumber batch HTTP " + r.status);
+      const body = await r.json();
+      if (!Array.isArray(body)) throw new Error("RPC provider does not support JSON-RPC batches");
+      return body;
+    } catch (e) { lastError = e; }
+  }
+  throw lastError || new Error("JSON-RPC batch unavailable");
+};
 const dbUpsertEvents = async (rows: Record<string, unknown>[]) => {
   if (!rows.length) return 0;
   const r = await fetch(SUPABASE_URL + "/rest/v1/atlas_token_economic_events?on_conflict=chain,tx_hash,event_index", {
@@ -285,7 +298,7 @@ Deno.serve(async (req: Request) => {
         const state = await readSyncState("vvv-burns-backfill");
         const startBlock = state?.last_block !== null && state?.last_block !== undefined ? Number(state.last_block) + 1 : 53000000;
         const backfillEnd = Math.min(latestBlock, startBlock + 9999), liveStart = Math.max(53000000, latestBlock - 3999);
-        const ranges = startBlock <= backfillEnd ? [[startBlock, backfillEnd], [liveStart, latestBlock]] : [[liveStart, latestBlock]];
+        const ranges = startBlock <= backfillEnd ? [[startBlock, backfillEnd], [liveStart, latestBlock], [66476171, 66480170]] : [[liveStart, latestBlock], [66476171, 66480170]];
         const seenLogs = new Map<string, any>();
         for (const [from, to] of ranges) {
           const [burnLogs, mintLogs, emissionLogs] = await Promise.all([
@@ -295,20 +308,33 @@ Deno.serve(async (req: Request) => {
           ]);
           for (const log of [...(burnLogs || []), ...(mintLogs || []), ...(emissionLogs || [])]) seenLogs.set(log.transactionHash + "|" + parseInt(log.logIndex, 16), log);
         }
-        const logs = [...seenLogs.values()], blockNums = [...new Set(logs.map((x: any) => x.blockNumber))], blockTimes = new Map<string, string>();
-        await Promise.all(blockNums.map(async (hex: string) => {
-          try { const b = await rpcCallFallback([baseUrl, "https://base.api.onfinality.io/public", "https://base.nodely.dev", "https://mainnet.base.org"], "eth_getBlockByNumber", [hex, false]); if (b?.timestamp) blockTimes.set(hex, new Date(Number(BigInt(b.timestamp)) * 1000).toISOString()); } catch {}
-        }));
+        const logs = [...seenLogs.values()], blockNums = [...new Set(logs.map((x: any) => String(x.blockNumber).toLowerCase()))], blockTimes = new Map<string, string>();
+        const rpcUrls = [baseUrl, "https://base.api.onfinality.io/public", "https://base.nodely.dev", "https://mainnet.base.org"];
+        const blockChunks: string[][] = [];
+        for (let i = 0; i < blockNums.length; i += 100) blockChunks.push(blockNums.slice(i, i + 100));
+        for (let i = 0; i < blockChunks.length; i += 4) {
+          const batchResults = await Promise.all(blockChunks.slice(i, i + 4).map(async (chunk) => {
+            const requests = chunk.map((hex, index) => ({ jsonrpc: "2.0", id: index + 1, method: "eth_getBlockByNumber", params: [hex, false] }));
+            try { return await rpcBatchCallFallback(rpcUrls, requests); } catch { return []; }
+          }));
+          for (let j = 0; j < batchResults.length; j++) {
+            const chunk = blockChunks[i + j];
+            for (const item of batchResults[j] || []) {
+              const hex = chunk[Number(item.id) - 1], timestamp = item.result?.timestamp;
+              if (hex && timestamp) blockTimes.set(hex, new Date(Number(BigInt(timestamp)) * 1000).toISOString());
+            }
+          }
+        }
         for (const log of logs) {
           if (String(log.topics?.[0] || "").toLowerCase() === emissionTopic) {
             const rateRaw = BigInt(log.data || "0x0");
             addEvent({ asset_id: "vvv", mechanism_id: "vvv-staking-emissions", chain: "Base", event_type: "staking_change",
               tx_hash: log.transactionHash, event_index: parseInt(log.logIndex, 16), block_height: Number(BigInt(log.blockNumber)),
-              observed_at: blockTimes.get(log.blockNumber) || now, amount: formatUnitsExact(rateRaw, 18), unit: "VVV/s",
+              observed_at: blockTimes.get(String(log.blockNumber).toLowerCase()) || now, amount: formatUnitsExact(rateRaw, 18), unit: "VVV/s",
               source: "Base JSON-RPC · VVV EmissionRateUpdated event", source_url: "https://venice.ai/faqs/all", evidence_grade: "high",
               methodology: "Verified EmissionRateUpdated event from the documented VVV staking contract. The value is the new nominal VVV-per-second issuance rate; it is not realized minting, protocol revenue, or holder cashflow.",
               coverage: { network: "Base", staking_contract: staking, event_signature: emissionTopic, rate_unit: "VVV/s", history_start_block: 53000000 },
-              payload: { raw_emission_rate_per_second: log.data, block_hash: log.blockHash } });
+              payload: { raw_emission_rate_per_second: log.data, block_hash: log.blockHash, block_timestamp: blockTimes.get(String(log.blockNumber).toLowerCase()) || null, collected_at: now } });
             continue;
           }
           const from = "0x" + String(log.topics?.[1] || "").slice(-40), to = "0x" + String(log.topics?.[2] || "").slice(-40), raw = BigInt(log.data || "0x0");
@@ -326,7 +352,7 @@ Deno.serve(async (req: Request) => {
               : "Verified VVV ERC-20 Transfer event from the zero address. This is direct token issuance; it is not protocol revenue or a cash distribution to holders.",
             coverage: { network: "Base", token_contract: token, event_signature: transferTopic, history_start_block: 53000000,
               supply_effect: isBurn ? "zero_address_burn_sink_transfer" : "mint", zero_address: "0x0000000000000000000000000000000000000000" },
-            payload: { from, to, raw_amount: log.data, block_hash: log.blockHash } });
+            payload: { from, to, raw_amount: log.data, block_hash: log.blockHash, block_timestamp: blockTimes.get(String(log.blockNumber).toLowerCase()) || null, collected_at: now } });
         }
         if (startBlock <= backfillEnd) await saveSyncState({ collector_key: "vvv-burns-backfill", asset_id: "vvv", last_block: backfillEnd,
           cursor_value: null, updated_at: now, metadata: { start_block: 53000000, last_range_from: startBlock, last_range_to: backfillEnd,
