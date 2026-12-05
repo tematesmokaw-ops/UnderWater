@@ -13,12 +13,12 @@
 <p class="foot">Market attribution uses a single Crypto.com public spot venue and 24h ticker change. It cannot prove causality or institutional flows. Headlines are keyword-matched RSS leads. On-chain flows, active wallets, fees, unlocks, audits and cross-venue order-book depth remain separate evidence requirements. All output is PAPER ONLY; no wallet signing or order submission exists.</p>
 </div>
 <script>
-const $=id=>document.getElementById(id);let current=[],protocols=[],protocolObservations=[],tokenMechanisms=[],tokenEconomicObservations=[];
+const $=id=>document.getElementById(id);let current=[],protocols=[],protocolObservations=[],tokenMechanisms=[],tokenEconomicObservations=[],tokenEconomicEvents=[];
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const pct=x=>x==null?"—":(x>0?"+":"")+Number(x).toFixed(2)+"%";
 function klass(v){return /HARD STOP|WEAKNESS|DIVERGENCE/.test(v)?"bad":/STRENGTH/.test(v)?"good":/MARKET-LED/.test(v)?"warn":"muted";}
 function render(d){
- current=d.briefs||[];protocols=d.protocols||[];protocolObservations=d.protocol_observations||[];tokenMechanisms=d.token_mechanisms||[];tokenEconomicObservations=d.token_economic_observations||[];$("assets").textContent=current.length;$("alerts").textContent=(d.alerts||[]).length;
+ current=d.briefs||[];protocols=d.protocols||[];protocolObservations=d.protocol_observations||[];tokenMechanisms=d.token_mechanisms||[];tokenEconomicObservations=d.token_economic_observations||[];tokenEconomicEvents=d.token_economic_events||[];$("assets").textContent=current.length;$("alerts").textContent=(d.alerts||[]).length;
  const last=(d.runs||[])[0];$("run").textContent=last?last.status.toUpperCase():"NONE";
  const regime=current[0]?.regime||"WAITING";$("regime").textContent=regime;$("regime").className=regime==="RISK-OFF"?"bad":regime==="RISK-ON"?"good":"";
  $("stamp").textContent="Updated "+new Date(d.generated_at).toLocaleString();
@@ -60,6 +60,14 @@ function protocolContext(assetId){
 function tokenEconomics(assetId){
  const mapped=tokenMechanisms.filter(m=>m.asset_id===assetId);
  if(!mapped.length)return '<div class="reason"><b>TOKEN VALUE-CAPTURE EVIDENCE</b><div class="muted small">No documented token-specific mechanism is currently mapped. Missing evidence is not evidence of zero value capture.</div></div>';
+ const events=tokenEconomicEvents.filter(e=>e.asset_id===assetId).sort((a,b)=>Date.parse(b.observed_at)-Date.parse(a.observed_at)).slice(0,20);
+ const eventPanel='<div class="reason"><b>ON-CHAIN EVENT LEDGER</b><div class="muted small">Events are transaction-level evidence. A zero-address VVV transfer is a verified supply burn; Render multi-sig ATA movements are transfers, not automatically burns.</div>'+
+ (events.map(e=>{
+  const amount=Number(e.amount),formatted=Number.isFinite(amount)?new Intl.NumberFormat("en-US",{maximumFractionDigits:8}).format(amount)+" "+e.unit:String(e.amount)+" "+e.unit;
+  const href=e.chain==="Base"?"https://basescan.org/tx/"+encodeURIComponent(e.tx_hash):e.chain==="Solana"?"https://solscan.io/tx/"+encodeURIComponent(e.tx_hash):"";
+  const label=e.event_type==="burn"?"verified zero-address burn":"account movement · not a verified burn";
+  return '<div class="reason"><b>'+esc(label)+'</b>: '+esc(formatted)+' · '+esc(e.chain)+' · '+esc(new Date(e.observed_at).toLocaleString())+(href?' · <a target="_blank" rel="noopener noreferrer" href="'+esc(href)+'">transaction</a>':'')+'<div class="muted small">'+esc(e.methodology)+'</div></div>';
+ }).join("")||'<div class="muted small">No transaction events ingested yet. Historical backfill may still be running.</div>')+'</div>';
  return '<div class="reason"><b>TOKEN VALUE-CAPTURE EVIDENCE</b><div class="muted small">Mechanism documentation and measured observations are kept separate. Burns reduce supply; they are not cash distributions. Emissions-funded staking rewards are not protocol revenue.</div>'+
  mapped.map(m=>{
   const rows=tokenEconomicObservations.filter(o=>o.mechanism_id===m.mechanism_id).sort((a,b)=>Date.parse(b.observed_at)-Date.parse(a.observed_at));
@@ -73,7 +81,7 @@ function tokenEconomics(assetId){
   }).join("");
   const source=safeHref(m.official_source_url),secondary=safeHref(m.secondary_source_url),cashflowSource=safeHref(m.holder_cashflow_evidence_url);
   return '<div class="reason"><b>'+esc(m.asset_id.toUpperCase())+' · '+esc(m.mechanism_type.replace(/_/g," "))+'</b> <span class="tag">'+esc(m.mechanism_status)+'</span><div>'+esc(m.description)+'</div><div class="muted small">Beneficiary: '+esc(m.beneficiary.replace(/_/g," "))+' · Directness: '+esc(m.directness.replace(/_/g," "))+' · Holder cashflow: '+(m.holder_cashflow?'documented'+(cashflowSource?' · <a target="_blank" rel="noopener noreferrer" href="'+esc(cashflowSource)+'">distribution evidence</a>':''):'not established')+'</div><div class="muted small">'+esc(m.economic_boundary)+'</div><div class="small">'+(source?'<a target="_blank" rel="noopener noreferrer" href="'+esc(source)+'">Official mechanism source</a>':"")+(secondary?' · <a target="_blank" rel="noopener noreferrer" href="'+esc(secondary)+'">Additional source</a>':"")+'</div>'+(observations||'<div class="muted small">Mechanism is documented; no scheduled numeric observation is available yet. Do not infer activity from the mechanism description.</div>')+'</div>';
- }).join("")+'</div>';
+ }).join("")+eventPanel+'</div>';
 }
 function show(x){$("detail").innerHTML='<div class="panel"><div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap"><b>'+esc(x.asset_id)+' · '+esc(x.verdict)+'</b><span class="tag">As of '+esc(new Date(x.as_of).toLocaleString())+'</span></div><div class="reason"><b>Why this verdict?</b><ul>'+(x.reasons||[]).map(r=>'<li>'+esc(r)+'</li>').join("")+'</ul></div>'+protocolContext(x.asset_id)+tokenEconomics(x.asset_id)+'<div class="reason"><b>Relevant headlines</b>'+(x.catalysts||[]).map(n=>'<p><a target="_blank" rel="noopener" href="'+esc(n.url)+'">'+esc(n.source+": "+n.title)+'</a> <span class="muted small">('+esc(n.category)+", "+esc(n.sentiment)+")</span></p>").join("")||'<p class="muted">No headline match found. Absence of headlines is not proof of no catalyst.</p>'+'</div><div class="reason"><b>What we still need</b><ul>'+(x.missing_evidence||[]).map(m=>'<li>'+esc(m)+'</li>').join("")+'</ul></div><div class="muted small">Confidence: '+esc(x.confidence)+' · market score is not a return probability · execution mode: PAPER ONLY</div></div>';}
 async function load(){const b=$("refresh");b.disabled=true;$("status").textContent="Reading latest briefs…";try{const r=await fetch("/api/decision-brief",{headers:{Accept:"application/json"},cache:"no-store"});const d=await r.json();if(!r.ok)throw new Error(d.error||"HTTP "+r.status);render(d);$("status").textContent="Decision data loaded · auto-refresh every 60s";}catch(e){$("status").textContent="Load failed: "+e.message;}finally{b.disabled=false;}}
