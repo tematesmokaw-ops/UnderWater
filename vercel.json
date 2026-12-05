@@ -7,6 +7,9 @@
     },
     "api/market.js": {
       "maxDuration": 10
+    },
+    "api/lookup.js": {
+      "maxDuration": 15
     }
   },
   "crons": [

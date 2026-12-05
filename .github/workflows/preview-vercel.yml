@@ -1,0 +1,140 @@
+name: ATLAS Preview Tests
+on:
+  push:
+    branches: [agent-research-final]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: atlas-preview-tests-final
+  cancel-in-progress: true
+
+jobs:
+  preview-and-test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Validate server JavaScript
+        run: |
+          node --check api/decision-brief.js
+          node --check api/decision-terminal.js
+          node --check api/market.js
+          node --check api/cron.js
+          node --check api/lookup.js
+
+      - name: Validate inline browser scripts
+        run: |
+          node <<'NODE'
+          const fs=require('node:fs'),vm=require('node:vm');
+          for(const file of ['index.html','decisions.html','decision.html','lookup.html']){
+            const html=fs.readFileSync(file,'utf8');
+            const scripts=[...html.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/gi)];
+            for(const [i,m] of scripts.entries()) new vm.Script(m[1],{filename:file+':script-'+i});
+            console.log(file+': '+scripts.length+' inline script(s) parsed');
+          }
+          NODE
+
+      - name: Install pinned Vercel CLI and browser test dependency
+        run: |
+          npm install --global vercel@68.6.0
+          npm install --no-save playwright@1.56.1
+
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Deploy preview (not production)
+        id: deploy
+        run: |
+          set -euo pipefail
+          url="$(vercel deploy --yes --scope tematesmokaw-4732)"
+          case "$url" in https://*.vercel.app) ;; *) echo "::error::Unexpected preview URL: $url"; exit 1;; esac
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: team_ZX0zznzKa0hov8WM9AVDbPxF
+          VERCEL_PROJECT_ID: prj_14N5gga616RG3f0SQwU8biK6oH2V
+
+      - name: Verify protected preview with Vercel CLI
+        env:
+          BASE_URL: ${{ steps.deploy.outputs.url }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: team_ZX0zznzKa0hov8WM9AVDbPxF
+          VERCEL_PROJECT_ID: prj_14N5gga616RG3f0SQwU8biK6oH2V
+        run: |
+          set -euo pipefail
+          vercel curl "$BASE_URL/decisions" > /tmp/atlas-decisions.html
+          grep -q "DECISION DESK" /tmp/atlas-decisions.html
+          vercel curl "$BASE_URL/lookup" > /tmp/atlas-lookup.html
+          grep -q "QUICK LOOKUP" /tmp/atlas-lookup.html
+          vercel curl "$BASE_URL/api/decision-brief" > /tmp/atlas-decision.json
+          node -e "const d=require('/tmp/atlas-decision.json'); if(!d.configured || !Array.isArray(d.briefs) || d.briefs.length < 1 || !d.governance || d.governance.live_execution_enabled !== false) process.exit(1); console.log('PASS: protected preview serves Decision Desk and live read-only API data; briefs='+d.briefs.length);"
+          vercel curl "$BASE_URL/api/lookup" -X POST -H "Content-Type: application/json" -d '{"q":"0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48","type":"token"}' > /tmp/atlas-lookup-api.json
+          node -e "const d=require('/tmp/atlas-lookup-api.json'); if(!d.ok || d.kind !== 'token' || d.token?.symbol !== 'USDC' || !d.security?.available || !Number.isFinite(d.market?.price_usd)) process.exit(1); console.log('PASS: deployed Quick Lookup token API returns live USDC market and GoPlus security data');"
+          vercel curl "$BASE_URL/api/lookup" -X POST -H "Content-Type: application/json" -d '{"q":"0xa1606E03121b94e73dE7338b32C2b1f42986F91e","type":"wallet","chain":"ethereum"}' > /tmp/atlas-wallet-api.json
+          node -e "const d=require('/tmp/atlas-wallet-api.json'); if(!d.ok || d.kind !== 'wallet' || !(d.transactions_sampled > 0)) process.exit(1); console.log('PASS: deployed Quick Lookup wallet API returns indexed EVM activity');"
+
+      - name: Browser interaction tests (isolated fixture server)
+        run: |
+          node --input-type=module <<'NODE'
+          import { chromium } from 'playwright';
+          import { createServer } from 'node:http';
+          import { readFile } from 'node:fs/promises';
+          const lookupFixture={ok:true,kind:'token',address:'0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48',analyzed_at:new Date().toISOString(),token:{name:'USD Coin',symbol:'USDC',chain:'ethereum',chain_name:'Ethereum'},market:{price_usd:1,liquidity_usd:1000000,fdv_usd:10000000,market_cap_usd:10000000,volume_24h_usd:500000,change_24h_pct:0.01,change_6h_pct:0.02,dex:'uniswap',pair:'https://dexscreener.com/ethereum/test',created_at:new Date().toISOString()},protocol:{matched:false,name:null,tvl_usd:null,fees_24h_usd:null,revenue_24h_usd:null,fees_30d_usd:null,revenue_30d_usd:null,warning:'Protocol-level values require exact match.'},holders:{sampled:2,total_supply:'1000000',top10_share_pct:15,top_holders:[],coverage:'Sample only.'},activity:{unique_addresses_24h_sample:3,unique_addresses_7d_sample:8,labelled_exchange_transfers_sample:0,labelled_exchange_in_sample:0,labelled_exchange_out_sample:0,coverage:'Sample only.'},derivatives:{funding_rate:0.0001,open_interest_usd:100000,open_interest_contracts:100000,open_interest_change_7d_pct:1},contract:{verified:true,match:'full_match',note:'Not an audit.'},development:{repository:'example/project',url:'https://github.com/example/project',stars:100,commits_30d:12},unlocks:{note:'No verified free unlock feed.'},security:{available:true,open_source:true,proxy:true,honeypot:false,cannot_buy:false,cannot_sell_all:false,mintable:false,freezable:false,non_transferable:false,buy_tax_pct:0,sell_tax_pct:0,holder_count:12345,creator_share_pct:0,top_holders:[]},evidence_gaps:['Wallet retention unavailable']};
+          const walletFixture={ok:true,kind:'wallet',address:'0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48',chain:'Ethereum',native_balance:'0',native_symbol:'ETH',transactions_sampled:50,active_days_in_sample:3,activity_dates:['2026-12-01','2026-12-02','2026-12-03'],latest_transaction:'2026-12-03T12:00:00Z',token_balances:[{symbol:'USDC',balance:'100'}],top_counterparties:[{address:'0x0000000000000000000000000000000000000001',transfers:2}],coverage:'Recent sample only.',provider_errors:{}};
+          const fixture={
+            configured:true,generated_at:new Date().toISOString(),
+            briefs:[{asset_id:'link',as_of:new Date().toISOString(),regime:'RISK-OFF',verdict:'MARKET-LED DRAWDOWN',market_score:44,relative_return_24h:-2.2,btc_return_24h:-5,eth_return_24h:-4,asset_return_24h:-7.2,confidence:'low',reasons:['The asset decline broadly tracks BTC.'],catalysts:[],missing_evidence:['On-chain active-wallet trend']}],
+            alerts:[],news:[],
+            runs:[{status:'success',started_at:new Date().toISOString(),assets_seen:20,quotes_written:56,briefs_written:20,news_written:62,errors:[],metadata:{market_provider:'Crypto.com',market_regime:'RISK-OFF'}}],
+            governance:{execution_mode:'PAPER_ONLY',live_execution_enabled:false,signing_enabled:false,order_submission_enabled:false}
+          };
+          const server=createServer(async(req,res)=>{
+            if(req.url?.startsWith('/api/decision-brief')){res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify(fixture));return;}
+            if(req.url?.startsWith('/api/lookup')){let raw='';for await(const chunk of req)raw+=chunk;const body=JSON.parse(raw||'{}');res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify(body.type==='wallet'?walletFixture:lookupFixture));return;}
+            const route=(req.url||'/').split('?')[0];
+          const name=route==='/'?'index.html':route==='/decisions'?'decisions.html':route==='/decision'?'decision.html':route==='/lookup'?'lookup.html':route.slice(1);
+            if(!['index.html','decisions.html','decision.html','lookup.html'].includes(name)){res.writeHead(404);res.end('Not found');return;}
+            res.writeHead(200,{'content-type':'text/html; charset=utf-8'});res.end(await readFile(name));
+          });
+          await new Promise(resolve=>server.listen(4173,'127.0.0.1',resolve));
+          const browser=await chromium.launch({headless:true}),page=await browser.newPage(),errors=[];
+          page.on('pageerror',e=>errors.push(e.message));
+          try{
+            const desk=await page.goto('http://127.0.0.1:4173/decisions',{waitUntil:'domcontentloaded'});
+            if(!desk?.ok())throw new Error('Decision Desk fixture did not load');
+            await page.waitForFunction(()=>document.querySelector('#status')?.textContent.includes('Decision data loaded'));
+            await page.waitForSelector('#rows tr[data-i]');
+            await page.locator('#rows tr[data-i]').first().click();
+            await page.waitForFunction(()=>document.querySelector('#detail')?.textContent.includes('Why this verdict?'));
+            await page.getByRole('button',{name:'REFRESH DECISIONS'}).click();
+            await page.waitForFunction(()=>document.querySelector('#status')?.textContent.includes('Decision data loaded'));
+            const home=await page.goto('http://127.0.0.1:4173/',{waitUntil:'domcontentloaded'});
+            if(!home?.ok())throw new Error('Main console fixture did not load');
+            await page.waitForTimeout(100);
+            if(errors.length)throw new Error('Main console runtime errors before interaction: '+errors.join(' | '));
+            const tabHandler=await page.locator('button.tab[data-tab="technology"]').evaluate(el=>typeof el.onclick);
+            if(tabHandler!=='function')throw new Error('Main console tab click handler was not attached; onclick='+tabHandler);
+            await page.locator('button.tab[data-tab="technology"]').click();
+            await page.waitForFunction(()=>!document.querySelector('#technology')?.classList.contains('hide'),null,{timeout:5000}).catch(async()=>{const cls=await page.locator('#technology').getAttribute('class');throw new Error('Main console tab did not switch; class='+cls+'; runtime errors='+errors.join(' | '));});
+            if(!(await page.locator('#overview').evaluate(el=>el.classList.contains('hide'))))throw new Error('Main console tab did not switch away from overview');
+            const lookup=await page.goto('http://127.0.0.1:4173/lookup.html',{waitUntil:'domcontentloaded'});
+            if(!lookup?.ok())throw new Error('Quick Lookup fixture did not load');
+            await page.locator('#query').fill('0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48');
+            await page.locator('#type').selectOption('token');
+            await page.getByRole('button',{name:'ANALYSE'}).click();
+            await page.waitForFunction(()=>document.querySelector('#headline')?.textContent.includes('USD Coin'));
+            if(!(await page.locator('#activity').textContent())?.includes('Unique addresses'))throw new Error('Quick Lookup activity panel did not render');
+            if(!(await page.locator('#security').textContent())?.includes('Honeypot flag'))throw new Error('Quick Lookup security panel did not render');
+            await page.locator('#type').selectOption('wallet');
+            await page.getByRole('button',{name:'ANALYSE'}).click();
+            await page.waitForFunction(()=>!document.querySelector('#walletSections')?.classList.contains('hidden'));
+            if(!(await page.locator('#walletStats').textContent())?.includes('Recent tx sample'))throw new Error('Quick Lookup wallet results did not render');
+            if(errors.length)throw new Error('Browser JS errors: '+errors.join(' | '));
+            console.log('PASS: Decision Desk render/drill-down/refresh, main tabs, and Quick Lookup token and wallet form/result rendering.');
+          }finally{await browser.close();server.close();}
+          NODE
