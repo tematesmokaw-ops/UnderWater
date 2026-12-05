@@ -126,8 +126,12 @@ jobs:
             await page.goto('http://127.0.0.1:4173/decision.html',{waitUntil:'domcontentloaded'});
             await page.locator('#refresh').click();
             await page.locator('#rows tr[data-i]').first().waitFor({timeout:20000});
-            await page.locator('#rows tr[data-i]').first().click();
+            const linkRow=page.locator('#rows tr[data-i]').filter({hasText:'LINK'}).first();
+            await linkRow.waitFor({timeout:10000});
+            await linkRow.click();
             await page.locator('#detail.show').waitFor({timeout:5000});
+            await page.locator('#detail').getByText('24h relative to BTC').waitFor({timeout:5000});
+            await page.locator('#detail').getByText(/quality (HIGH|MEDIUM|LOW|UNRATED)/).first().waitFor({timeout:5000});
             await page.goto('http://127.0.0.1:4173/lookup',{waitUntil:'domcontentloaded'});
             await page.locator('#query').fill('0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48');
             await page.locator('#type').selectOption('token');
