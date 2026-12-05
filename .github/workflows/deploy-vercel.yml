@@ -124,6 +124,7 @@ jobs:
               if(visible!==1)throw new Error('Tab '+id+' did not activate exactly one view');
             }
             await page.goto('http://127.0.0.1:4173/decision.html',{waitUntil:'domcontentloaded'});
+            await page.locator('#refresh').click();
             await page.locator('#rows tr[data-i]').first().waitFor({timeout:20000});
             await page.locator('#rows tr[data-i]').first().click();
             await page.locator('#detail.show').waitFor({timeout:5000});
