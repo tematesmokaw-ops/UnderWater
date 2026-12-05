@@ -1,0 +1,122 @@
+const CHAINS = {
+  ethereum:{id:1,host:"https://eth.blockscout.com",label:"Ethereum"},
+  base:{id:8453,host:"https://base.blockscout.com",label:"Base"},
+  arbitrum:{id:42161,host:"https://arbitrum.blockscout.com",label:"Arbitrum"},
+  optimism:{id:10,host:"https://optimism.blockscout.com",label:"Optimism"},
+  polygon:{id:137,host:"https://polygon.blockscout.com",label:"Polygon"},
+  avalanche:{id:43114,host:"https://avalanche.blockscout.com",label:"Avalanche"},
+  bsc:{id:56,host:"https://eth.blockscout.com",label:"BNB Chain"}
+};
+const timeout=ms=>AbortSignal.timeout(ms);
+async function get(url,ms=8500){
+  const r=await fetch(url,{headers:{accept:"application/json","user-agent":"ATLAS-Research/1.0 (+https://atlas-meta-scout.vercel.app)"},signal:timeout(ms)});
+  if(!r.ok)throw new Error("HTTP "+r.status+" from "+new URL(url).hostname);
+  return r.json();
+}
+const safe=async(url,ms)=>{try{return await get(url,ms)}catch(e){return {__error:String(e.message||e)}}};
+const err=x=>x&&x.__error?x.__error:null;
+const n=x=>{const v=Number(x);return Number.isFinite(v)?v:null};
+const norm=s=>String(s||"").toLowerCase().replace(/[^a-z0-9]/g,"");
+const slug=s=>String(s||"").toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"").slice(0,70);
+const chainForDex=id=>({ethereum:"ethereum",base:"base",arbitrum:"arbitrum",optimism:"optimism",polygon:"polygon",avalanche:"avalanche",bsc:"bsc"}[String(id||"").toLowerCase()]||null);
+function send(res,status,body){res.setHeader("Content-Type","application/json; charset=utf-8");res.setHeader("Cache-Control","private, no-store");return res.status(status).json(body);}
+async function walletEvm(address,chain){
+  const base=chain.host;
+  const [account,tx,transfers]=await Promise.all([
+    safe(base+"/api/v2/addresses/"+address),
+    safe(base+"/api/v2/addresses/"+address+"/transactions?filter=to%20%7C%20from&limit=50"),
+    safe(base+"/api/v2/addresses/"+address+"/token-transfers?type=ERC-20&limit=50")
+  ]);
+  const items=Array.isArray(tx?.items)?tx.items:[];
+  const days=[...new Set(items.map(x=>x.timestamp?.slice(0,10)).filter(Boolean))].sort();
+  const counterparties=new Map();
+  for(const t of transfers?.items||[]){
+    const from=t.from?.hash?.toLowerCase(),to=t.to?.hash?.toLowerCase();
+    const other=from===address.toLowerCase()?to:from;
+    if(other)counterparties.set(other,(counterparties.get(other)||0)+1);
+  }
+  const tokenBalances=Array.isArray(account?.token_balances)?account.token_balances.slice(0,20).map(x=>({symbol:x.token?.symbol,name:x.token?.name,balance:x.value,decimals:x.token?.decimals,token:x.token?.address_hash})): [];
+  return {
+    address,chain:chain.label,native_balance:account?.coin_balance??null,native_symbol:account?.coin_symbol||null,
+    transactions_sampled:items.length,active_days_in_sample:days.length,activity_dates:days,
+    latest_transaction:items[0]?.timestamp||null,top_counterparties:[...counterparties].sort((a,b)=>b[1]-a[1]).slice(0,10).map(([address,transfers])=>({address,transfers})),
+    token_balances:tokenBalances,
+    coverage:"Recent indexed explorer sample only (up to 50 transactions/transfers); active days are not network-wide retention."
+  };
+}
+async function walletSol(address){
+  const rpc="https://api.mainnet-beta.solana.com";
+  const post=async(method,params)=>{const r=await fetch(rpc,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({jsonrpc:"2.0",id:1,method,params}),signal:timeout(9000)});if(!r.ok)throw new Error("Solana RPC HTTP "+r.status);const j=await r.json();if(j.error)throw new Error(j.error.message||"Solana RPC error");return j.result;};
+  const [sigs,tokens,bal]=await Promise.all([
+    post("getSignaturesForAddress",[address,{limit:50}]),
+    post("getTokenAccountsByOwner",[address,{programId:"TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"},{encoding:"jsonParsed"}]),
+    post("getBalance",[address])
+  ]);
+  const dates=[...new Set((sigs||[]).map(x=>new Date(x.blockTime*1000).toISOString().slice(0,10)))].sort();
+  return {address,chain:"Solana",native_balance:(bal?.value||0)/1e9,native_symbol:"SOL",transactions_sampled:(sigs||[]).length,active_days_in_sample:dates.length,activity_dates:dates,latest_transaction:sigs?.[0]?.blockTime?new Date(sigs[0].blockTime*1000).toISOString():null,token_balances:(tokens?.value||[]).slice(0,20).map(x=>({mint:x.account.data.parsed.info.mint,amount:x.account.data.parsed.info.tokenAmount.uiAmountString})),coverage:"Recent 50 signatures and current SPL token accounts from public Solana RPC; not full-history retention."};
+}
+async function tokenLookup(address){
+  const pairsData=await safe("https://api.dexscreener.com/latest/dex/tokens/"+address);
+  const pairs=(pairsData?.pairs||[]).filter(p=>p.baseToken?.address?.toLowerCase()===address.toLowerCase()||p.quoteToken?.address?.toLowerCase()===address.toLowerCase());
+  pairs.sort((a,b)=>(n(b.liquidity?.usd)||0)-(n(a.liquidity?.usd)||0));
+  const p=pairs[0]||null;
+  if(!p)return {kind:"token",address,found:false,error:err(pairsData)||"No exact contract match found on DexScreener. Confirm chain and address."};
+  const baseIsToken=p.baseToken.address.toLowerCase()===address.toLowerCase();
+  const token=baseIsToken?p.baseToken:p.quoteToken;
+  const chainKey=chainForDex(p.chainId),chain=chainKey?CHAINS[chainKey]:null;
+  const protocolSlug=slug(token.name);
+  const [protocol,fees,contract,holders,perp,oi,oiHist,repoSearch]=await Promise.all([
+    safe("https://api.llama.fi/protocol/"+protocolSlug),
+    safe("https://api.llama.fi/summary/fees/"+protocolSlug),
+    chain?safe("https://sourcify.dev/server/v2/contract/"+chain.id+"/"+address+"?fields=match,creationMatch,chainId,address,metadata"):Promise.resolve(null),
+    chain?safe(chain.host+"/api/v2/tokens/"+address+"/holders"):Promise.resolve(null),
+    safe("https://fapi.binance.com/fapi/v1/premiumIndex?symbol="+encodeURIComponent(token.symbol.toUpperCase()+"USDT")),
+    safe("https://fapi.binance.com/fapi/v1/openInterest?symbol="+encodeURIComponent(token.symbol.toUpperCase()+"USDT")),
+    safe("https://fapi.binance.com/futures/data/openInterestHist?symbol="+encodeURIComponent(token.symbol.toUpperCase()+"USDT")+"&period=1d&limit=7"),
+    safe("https://api.github.com/search/repositories?q="+encodeURIComponent(token.name+" crypto blockchain")+"&sort=updated&per_page=5")
+  ]);
+  const protocolOk=protocol&&!protocol.__error&&protocol.name;
+  const tvl=protocolOk?protocol.currentChainTvls||protocol.tvl:null;
+  const feeSummary=fees&&!fees.__error?fees:null;
+  const holderItems=Array.isArray(holders?.items)?holders.items:[];
+  const totalSupply=n(holders?.token?.total_supply),decimals=n(holders?.token?.decimals)||0;
+  const top10Raw=holderItems.slice(0,10).reduce((s,h)=>s+(n(h.value)||0),0);
+  const top10Pct=totalSupply&&totalSupply>0?top10Raw/totalSupply*100:null;
+  const repo=(repoSearch?.items||[]).find(x=>!x.fork)||null;
+  let commits30d=null;
+  if(repo){const c=await safe("https://api.github.com/repos/"+repo.full_name+"/commits?since="+encodeURIComponent(new Date(Date.now()-30*86400000).toISOString())+"&per_page=100");if(Array.isArray(c))commits30d=c.length;}
+  const dailyOI=Array.isArray(oiHist)?oiHist:[];let oiChange=null;
+  if(dailyOI.length>=2){const first=n(dailyOI[0].sumOpenInterestValue),last=n(dailyOI[dailyOI.length-1].sumOpenInterestValue);if(first&&last)oiChange=(last/first-1)*100;}
+  return {
+    kind:"token",found:true,address,token:{name:token.name,symbol:token.symbol,chain:p.chainId,chain_name:chain?.label||p.chainId},
+    market:{price_usd:n(p.priceUsd),liquidity_usd:n(p.liquidity?.usd),fdv_usd:n(p.fdv),market_cap_usd:n(p.marketCap),volume_24h_usd:n(p.volume?.h24),volume_7d_usd:null,change_24h_pct:n(p.priceChange?.h24),change_6h_pct:n(p.priceChange?.h6),pair:p.url,dex:p.dexId,created_at:p.pairCreatedAt?new Date(p.pairCreatedAt).toISOString():null},
+    protocol:{matched:!!protocolOk,name:protocolOk?protocol.name:null,slug:protocolSlug,tvl_usd:protocolOk?(n(protocol.tvl)||null):null,chain_tvl:protocolOk?tvl:null,fees_24h_usd:feeSummary?n(feeSummary.total24h):null,revenue_24h_usd:feeSummary?n(feeSummary.totalRevenue24h):null,fees_30d_usd:feeSummary?n(feeSummary.total30d):null,revenue_30d_usd:feeSummary?n(feeSummary.totalRevenue30d):null,source:"DefiLlama free API",warning:"Protocol-level TVL/fees are a name-slug match, not proof that the token captures those economics. Verify protocol match."},
+    holders:{sampled:holderItems.length,total_supply:holders?.token?.total_supply||null,top10_share_pct:top10Pct,top_holders:holderItems.slice(0,10).map(h=>({address:h.address?.hash||h.address?.hash,quantity:h.value,share_pct:n(h.value)&&totalSupply?n(h.value)/totalSupply*100:null})),source:chain?"Blockscout explorer":"Unavailable for this chain",coverage:"Top-holder endpoint sample only; labels/exchange attribution may be absent."},
+    derivatives:{binance_symbol:token.symbol.toUpperCase()+"USDT",funding_rate:n(perp?.lastFundingRate),open_interest_contracts:n(oi?.openInterest),open_interest_usd:n(perp?.markPrice)&&n(oi?.openInterest)?n(perp.markPrice)*n(oi.openInterest):null,open_interest_change_7d_pct:oiChange,source:"Binance USD-M public futures endpoints",availability:err(perp)||err(oi)||null},
+    contract:{verified:!!(contract&&!contract.__error&&(contract.match||contract.creationMatch)),match:contract?.match||null,creation_match:contract?.creationMatch||null,chain_id:chain?.id||null,source:"Sourcify API v2",note:"Source-code verification is not a security audit."},
+    development:{repository:repo?repo.full_name:null,url:repo?.html_url||null,stars:repo?.stargazers_count??null,updated_at:repo?.updated_at||null,commits_30d:commits30d,source:"GitHub public API",note:"Repository matching is heuristic; verify the official repository before relying on activity."},
+    unlocks:{status:"not_available_from_a reliable free keyless API",next_unlock:null,emissions:null,note:"No unlock date is inferred. Tokenomist API access is paid; verify project vesting documentation and public schedules."},
+    evidence_gaps:[...(!protocolOk?["Protocol TVL/fees slug not confidently matched"]:[]),...(!holderItems.length?["Top-holder concentration unavailable"]:[]),...(!contract||contract.__error?["Contract verification lookup unavailable"]:[]),...(!repo?["Official development repository not identified"]:[]),"Daily active-wallet growth and retention require a chain-specific indexed dataset; DEX pair data is not a substitute.","Exchange netflows require labelled exchange wallets; raw transfers alone cannot establish exchange flows.","Unlock/emission calendar requires primary vesting data or a licensed provider."],
+    sources:[{name:"DexScreener",url:"https://dexscreener.com"},{name:"DeFiLlama",url:"https://api-docs.defillama.com/"},{name:"Sourcify",url:"https://docs.sourcify.dev/docs/api/"},{name:"GitHub",url:"https://docs.github.com/en/rest"}]
+  };
+}
+module.exports=async function handler(req,res){
+  if(req.method!=="POST")return send(res,405,{error:"POST only"});
+  const q=String(req.body?.q||"").trim(),type=String(req.body?.type||"auto"),chainName=String(req.body?.chain||"ethereum").toLowerCase();
+  if(!q||q.length>128)return send(res,400,{error:"Paste a token contract or wallet address (max 128 characters)."});
+  const evm=/^0x[a-fA-F0-9]{40}$/.test(q),sol=/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(q);
+  if(!evm&&!sol)return send(res,400,{error:"Address format not recognised. Supports EVM 0x addresses and Solana base58 addresses."});
+  try{
+    if(type==="wallet"||(type==="auto"&&sol)){
+      const result=sol?await walletSol(q):await walletEvm(q,CHAINS[chainName]||CHAINS.ethereum);
+      return send(res,200,{ok:true,...result,analyzed_at:new Date().toISOString(),safety:"Read-only public-chain lookup. No wallet connection or signing."});
+    }
+    if(type==="token"||type==="auto"){
+      if(!evm)return send(res,400,{error:"Token contract lookup currently supports EVM addresses. Use Wallet mode for Solana addresses."});
+      const result=await tokenLookup(q);
+      if(!result.found)return send(res,404,{ok:false,...result});
+      return send(res,200,{ok:true,...result,analyzed_at:new Date().toISOString(),safety:"Read-only public data. No wallet connection, signing or order submission."});
+    }
+    return send(res,400,{error:"type must be auto, token or wallet"});
+  }catch(e){return send(res,502,{error:"Lookup failed",detail:String(e.message||e)});}
+};
