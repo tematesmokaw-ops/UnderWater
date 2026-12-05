@@ -10,7 +10,7 @@ function groupMetric(metric){
   const m=String(metric||"").toLowerCase();
   if(/price|return|change_24h|change_pct|market_cap|volume|spread|depth|liquidity|order_book/.test(m)) return "market";
   if(/holder_concentration|top[0-9]+_holder|holder_balance_change|large_transfer|exchange.*flow|netflow|whale/.test(m)) return "supply";
-  if(/active_wallet|active_address|transaction|user|holder_count|retention|cohort/.test(m)) return "adoption";
+  if(/active_wallet|active_address|transaction|user|retention|cohort/.test(m)) return "adoption";
   if(/fee|revenue|tvl|protocol_volume|stablecoin|token_capture|buyback|staking_reward/.test(m)) return "economics";
   if(/commit|contributor|release|github|developer|integration|sdk/.test(m)) return "development";
   if(/unlock|circulating_supply|emission|supply|vesting|fdv/.test(m)) return "supply";
@@ -213,12 +213,6 @@ module.exports=async function handler(req,res){
     newsUrl.searchParams.set("published_at","gte."+new Date(now()-7*86400000).toISOString());
     newsUrl.searchParams.set("order","published_at.desc");
     newsUrl.searchParams.set("limit","200");
-    const fundUrl=new URL(base+"/rest/v1/atlas_observations");
-    fundUrl.searchParams.set("select","asset_id,source,metric,observed_at,value,unit,quality_grade,stale_after_seconds");
-    fundUrl.searchParams.set("metric","like.protocol_*");
-    fundUrl.searchParams.set("observed_at","gte."+new Date(now()-8*86400000).toISOString());
-    fundUrl.searchParams.set("order","observed_at.desc");
-    fundUrl.searchParams.set("limit","1000");
     const volumeUrl=new URL(base+"/rest/v1/atlas_observations");
     volumeUrl.searchParams.set("select","asset_id,source,metric,observed_at,value,unit,quality_grade,stale_after_seconds,payload");
     volumeUrl.searchParams.set("source","eq.Crypto.com");
@@ -240,23 +234,22 @@ module.exports=async function handler(req,res){
     obsUrl.searchParams.set("order","observed_at.desc");
     obsUrl.searchParams.set("limit","2000");
     // Bounded batched reads; slow-factor history is isolated from high-frequency market observations.
-    const [ar,or,fr,vr,dr,hr,nr,tr]=await Promise.all([
+    const [ar,or,vr,dr,hr,nr,tr]=await Promise.all([
       fetch(assetsUrl,{headers,signal:timeout()}),
       fetch(obsUrl,{headers,signal:timeout()}),
-      fetch(fundUrl,{headers,signal:timeout()}),
       fetch(volumeUrl,{headers,signal:timeout()}),
       fetch(derivativesUrl,{headers,signal:timeout()}),
       fetch(holderUrl,{headers,signal:timeout()}),
       fetch(newsUrl,{headers,signal:timeout()}),
       fetch("https://api.crypto.com/exchange/v1/public/get-tickers",{headers:{Accept:"application/json"},signal:timeout()}).catch(()=>null)
     ]);
-    if(ar.status===429||or.status===429||fr.status===429||vr.status===429||dr.status===429||hr.status===429||nr.status===429){
-      const retry=ar.status===429?ar.headers.get("retry-after"):or.status===429?or.headers.get("retry-after"):fr.status===429?fr.headers.get("retry-after"):vr.status===429?vr.headers.get("retry-after"):dr.status===429?dr.headers.get("retry-after"):hr.status===429?hr.headers.get("retry-after"):nr.headers.get("retry-after");
+    if(ar.status===429||or.status===429||vr.status===429||dr.status===429||hr.status===429||nr.status===429){
+      const retry=ar.status===429?ar.headers.get("retry-after"):or.status===429?or.headers.get("retry-after"):vr.status===429?vr.headers.get("retry-after"):dr.status===429?dr.headers.get("retry-after"):hr.status===429?hr.headers.get("retry-after"):nr.headers.get("retry-after");
       if(retry)res.setHeader("Retry-After",retry);
       return send(res,429,{error:"Database rate limit reached; wait before retrying.",decisions:[]});
     }
-    if(!ar.ok||!or.ok||!fr.ok||!vr.ok||!dr.ok||!hr.ok||!nr.ok) return send(res,502,{error:"Research read failed",upstream_statuses:[ar.status,or.status,fr.status,vr.status,dr.status,hr.status,nr.status],decisions:[]});
-    const [assets,observations,fundamentals,volumeHistory,derivativesHistory,holderHistory,news]=await Promise.all([ar.json(),or.json(),fr.json(),vr.json(),dr.json(),hr.json(),nr.json()]);
+    if(!ar.ok||!or.ok||!vr.ok||!dr.ok||!hr.ok||!nr.ok) return send(res,502,{error:"Research read failed",upstream_statuses:[ar.status,or.status,vr.status,dr.status,hr.status,nr.status],decisions:[]});
+    const [assets,observations,volumeHistory,derivativesHistory,holderHistory,news]=await Promise.all([ar.json(),or.json(),vr.json(),dr.json(),hr.json(),nr.json()]);
     let liveMarket;
     if(!tr||!tr.ok) liveMarket={observations:[],unavailable:assets.map(a=>a.symbol),source:"Crypto.com",error:"Public ticker feed unavailable"};
     else {
@@ -266,7 +259,7 @@ module.exports=async function handler(req,res){
         :{observations:[],unavailable:assets.map(a=>a.symbol),source:"Crypto.com",error:"Invalid public ticker response"};
     }
     const byAsset=new Map(),mergedObservations=new Map();
-    for(const o of [...fundamentals,...volumeHistory,...derivativesHistory,...holderHistory,...observations,...liveMarket.observations]){
+    for(const o of [...volumeHistory,...derivativesHistory,...holderHistory,...observations,...liveMarket.observations]){
       if(!o.asset_id)continue;
       const key=[o.asset_id,o.metric,o.observed_at].join("|");
       if(!mergedObservations.has(key))mergedObservations.set(key,o);
@@ -294,7 +287,7 @@ module.exports=async function handler(req,res){
       }
     }
     const counts=decisions.reduce((a,d)=>(a[d.status]=(a[d.status]||0)+1,a),{});
-    return send(res,200,{configured:true,generated_at:new Date(ts).toISOString(),mode:"LIVE_PUBLIC_DATA_PAPER_ONLY",asset_count:assets.length,observation_count:mergedObservations.size,fundamental_observation_count:fundamentals.length,volume_observation_count:volumeHistory.length,derivative_observation_count:derivativesHistory.length,holder_observation_count:holderHistory.length,news_count:news.length,live_market_observation_count:liveMarket.observations.length,live_market_assets_count:assets.length-liveMarket.unavailable.length,market_provider:liveMarket,counts,decisions,
+    return send(res,200,{configured:true,generated_at:new Date(ts).toISOString(),mode:"LIVE_PUBLIC_DATA_PAPER_ONLY",asset_count:assets.length,observation_count:mergedObservations.size,fundamental_observation_count:0,protocol_evidence_separate:true,volume_observation_count:volumeHistory.length,derivative_observation_count:derivativesHistory.length,holder_observation_count:holderHistory.length,news_count:news.length,live_market_observation_count:liveMarket.observations.length,live_market_assets_count:assets.length-liveMarket.unavailable.length,market_provider:liveMarket,counts,decisions,
       governance:{live_execution_enabled:false,signing_enabled:false,order_submission_enabled:false,reason:"Live execution is disabled. This terminal produces research decisions only."}});
   }catch(e){return send(res,502,{error:"Decision pipeline unavailable",detail:String(e.message||e),decisions:[]});}
 };

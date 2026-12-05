@@ -52,15 +52,15 @@ jobs:
           vercel curl "$BASE_URL/lookup" > /tmp/atlas-lookup.html
           grep -q "QUICK LOOKUP" /tmp/atlas-lookup.html
           vercel curl "$BASE_URL/api/decision-brief" > /tmp/atlas-decision.json
-          node -e "const d=require('/tmp/atlas-decision.json'); if(!d.configured || !Array.isArray(d.briefs) || d.briefs.length < 1 || d.governance?.live_execution_enabled !== false || d.governance?.order_submission_enabled !== false) process.exit(1); console.log('PASS: production Decision Desk and live read-only API verified; briefs='+d.briefs.length);"
+          node -e "const d=require('/tmp/atlas-decision.json'); if(!d.configured || !Array.isArray(d.briefs) || d.briefs.length < 1 || !Array.isArray(d.protocols) || d.protocols.length < 1 || !Array.isArray(d.protocol_observations) || d.protocol_observations.length < 1 || d.protocol_observations.some(x=>x.evidence_scope!=='protocol_level'||x.token_linkage_status!=='not_established') || d.governance?.live_execution_enabled !== false || d.governance?.order_submission_enabled !== false) process.exit(1); console.log('PASS: protocol-level historical evidence is served separately; observations='+d.protocol_observations.length);"
           vercel curl "$BASE_URL/api/lookup" -X POST -H "Content-Type: application/json" -d '{"q":"0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48","type":"token"}' > /tmp/atlas-lookup-api.json
           node -e "const d=require('/tmp/atlas-lookup-api.json'); if(!d.ok || d.kind !== 'token' || d.token?.symbol !== 'USDC' || !d.security?.available || !Number.isFinite(d.market?.price_usd) || d.protocol?.matched !== false) process.exit(1); console.log('PASS: USDC token lookup does not inherit unrelated protocol economics');"
           vercel curl "$BASE_URL/api/lookup" -X POST -H "Content-Type: application/json" -d '{"q":"0x514910771AF9Ca656af840dff83E8264EcF986CA","type":"token"}' > /tmp/atlas-link.json
-          node -e "const d=require('/tmp/atlas-link.json'); if(!d.ok || d.kind !== 'token' || d.token?.symbol !== 'LINK' || !d.protocol?.matched || d.protocol.name !== 'Chainlink' || !Number.isFinite(d.protocol.fees_7d_usd)) process.exit(1); console.log('PASS: exact LINK contract maps to Chainlink 7d fees and separate revenue fields');"
+          node -e "const d=require('/tmp/atlas-link.json'); if(!d.ok || d.kind !== 'token' || d.token?.symbol !== 'LINK' || !d.protocol?.matched || d.protocol.name !== 'Chainlink' || !Number.isFinite(d.protocol.fees_7d_usd) || d.protocol.evidence_scope !== 'protocol_level' || d.protocol.token_linkage_status !== 'not_established' || d.protocol.value_capture_status !== 'not_established' || !d.protocol.warning.includes('NOT TOKEN VALUE CAPTURE')) process.exit(1); console.log('PASS: exact LINK contract maps project metrics as context only; value capture remains unestablished');"
           vercel curl "$BASE_URL/api/lookup" -X POST -H "Content-Type: application/json" -d '{"q":"0xa1606E03121b94e73dE7338b32C2b1f42986F91e","type":"wallet","chain":"ethereum"}' > /tmp/atlas-wallet-api.json
           node -e "const d=require('/tmp/atlas-wallet-api.json'); if(!d.ok || d.kind !== 'wallet' || !(d.transactions_sampled > 0)) process.exit(1); console.log('PASS: production Quick Lookup wallet API returns indexed EVM activity');"
           vercel curl "$BASE_URL/api/decision-terminal" > /tmp/atlas-decision-terminal.json
-          node -e "const d=require('/tmp/atlas-decision-terminal.json'); const ondo=d.decisions?.find(x=>x.asset_id==='ondo'); if(!d.configured || !Array.isArray(d.decisions) || d.decisions.length===0 || !d.decisions.every(x=>Array.isArray(x.factor_evidence) && Array.isArray(x.driver_signals) && Array.isArray(x.headline_leads)) || !ondo?.driver_signals?.some(x=>x.type==='fees_without_reported_holder_capture')) process.exit(1); console.log('PASS: decision API includes ONDO fee-to-holder-capture gap, metric evidence and driver flags');"
+          node -e "const d=require('/tmp/atlas-decision-terminal.json'); if(!d.configured || !Array.isArray(d.decisions) || d.decisions.length===0 || !d.decisions.every(x=>Array.isArray(x.factor_evidence) && Array.isArray(x.driver_signals) && Array.isArray(x.headline_leads)) || d.decisions.some(x=>x.factor_evidence.some(m=>String(m.metric).startsWith('protocol_')))) process.exit(1); console.log('PASS: protocol-level metrics are excluded from token-level decision evidence');"
       - name: Install Chromium browser test runner
         run: |
           npm init -y
@@ -76,8 +76,10 @@ jobs:
           const { chromium } = require('playwright');
           const home = fs.readFileSync('/tmp/atlas-home.html');
           const decisionPage = fs.readFileSync('/tmp/atlas-decision.html');
+          const decisionDeskPage = fs.readFileSync('/tmp/atlas-decisions.html');
           const lookupPage = fs.readFileSync('/tmp/atlas-lookup.html');
           const decisionData = JSON.parse(fs.readFileSync('/tmp/atlas-decision-terminal.json', 'utf8'));
+          const decisionBriefData = JSON.parse(fs.readFileSync('/tmp/atlas-decision.json', 'utf8'));
           if (!decisionData.decisions || decisionData.decisions.length === 0) throw new Error('Decision API returned zero assets');
           const tokenData = JSON.parse(fs.readFileSync('/tmp/atlas-lookup-api.json', 'utf8'));
           const linkData = JSON.parse(fs.readFileSync('/tmp/atlas-link.json', 'utf8'));
@@ -86,6 +88,8 @@ jobs:
           const server = http.createServer((req, res) => {
             if (req.method === 'GET' && req.url === '/') { res.writeHead(200, {'content-type':'text/html'}); return res.end(home); }
             if (req.method === 'GET' && req.url === '/decision.html') { res.writeHead(200, {'content-type':'text/html'}); return res.end(decisionPage); }
+            if (req.method === 'GET' && req.url === '/decisions') { res.writeHead(200, {'content-type':'text/html'}); return res.end(decisionDeskPage); }
+            if (req.method === 'GET' && req.url === '/api/decision-brief') return json(res, decisionBriefData);
             if (req.method === 'GET' && req.url === '/lookup') { res.writeHead(200, {'content-type':'text/html'}); return res.end(lookupPage); }
             if (req.method === 'GET' && req.url.startsWith('/api/decision-terminal')) return json(res, decisionData);
             if (req.method === 'POST' && req.url.startsWith('/api/lookup')) {
@@ -138,7 +142,13 @@ jobs:
             const ondoRow=page.locator('#rows tr[data-i]').filter({hasText:'ONDO'}).first();
             await ondoRow.waitFor({timeout:10000});
             await ondoRow.click();
-            await page.locator('#detail').getByText(/gross protocol fees/).waitFor({timeout:5000});
+            const ondoDecisionDetail = await page.locator('#detail').textContent();
+            if(/gross protocol fees|protocol_fees_/.test(ondoDecisionDetail))throw new Error('Protocol-level metrics leaked into ONDO token decision evidence');
+            await page.goto('http://127.0.0.1:4173/decisions',{waitUntil:'domcontentloaded'});
+            await page.locator('#refresh').click();
+            await page.locator('#rows tr[data-i]').filter({hasText:'ONDO'}).first().click();
+            await page.locator('#detail').getByText(/PROTOCOL CONTEXT — NOT TOKEN VALUE CAPTURE/).waitFor({timeout:5000});
+            await page.locator('#detail').getByText(/Gross fees are not ONDO token-holder revenue/).waitFor({timeout:5000});
             await page.goto('http://127.0.0.1:4173/lookup',{waitUntil:'domcontentloaded'});
             await page.locator('#query').fill('0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48');
             await page.locator('#type').selectOption('token');
@@ -153,7 +163,7 @@ jobs:
             await page.locator('#query').fill('0x514910771AF9Ca656af840dff83E8264EcF986CA');
             await page.locator('#go').click();
             await page.waitForFunction(()=>document.getElementById('headline')?.textContent.includes('LINK'),null,{timeout:10000});
-            await page.waitForFunction(()=>document.getElementById('fundamentals')?.textContent.includes('Chainlink') && document.getElementById('fundamentals')?.textContent.includes('Holders revenue'),null,{timeout:10000});
+            await page.waitForFunction(()=>document.getElementById('fundamentals')?.textContent.includes('Chainlink') && document.getElementById('fundamentals')?.textContent.includes('Holders revenue') && document.getElementById('fundNote')?.textContent.includes('NOT TOKEN VALUE CAPTURE') && document.getElementById('activityNote')?.textContent.includes('not unique people'),null,{timeout:10000});
             if(errors.length)throw new Error('Browser JavaScript errors: '+errors.join(' | '));
             console.log('PASS: staged HTML in Chromium — all main tabs, LINK and ONDO decision drivers, USDC non-match, LINK protocol attribution, wallet lookup');
             await browser.close(); server.close();
