@@ -92,6 +92,10 @@ function decide(asset, observations, timestamp){
   const revenueTrend=metricByName.get("protocol_revenue_7d_usd");
   const price24=metricByName.get("spot_change_24h_pct");
   const tvlTrend=metricByName.get("protocol_tvl_usd");
+  const funding8=metricByName.get("funding_rate_8h_normalized_pct");
+  const spotVolume=metricByName.get("spot_volume_24h_usd");
+  const derivativesVolume=metricByName.get("perpetual_quote_volume_24h_usd");
+  const oiTrend=metricByName.get("open_interest_usd");
   if(feeTrend?.change_7d_pct!==null&&feeTrend?.change_7d_pct>=15&&price24&&price24.value<=0){
     driverSignals.push({type:"fees_price_divergence",severity:"watch",metric:"protocol_fees_7d_usd",change_pct:feeTrend.change_7d_pct,message:"Rolling 7-day protocol fees are up "+feeTrend.change_7d_pct.toFixed(1)+"% versus the snapshot from roughly 7 days earlier while the token's observed 24h price change is flat or negative. Research lead, not a buy signal."});
   }
@@ -100,6 +104,15 @@ function decide(asset, observations, timestamp){
   }
   if(tvlTrend?.change_7d_pct!==null&&tvlTrend?.change_7d_pct<=-15){
     driverSignals.push({type:"tvl_contraction",severity:"warning",metric:"protocol_tvl_usd",change_pct:tvlTrend.change_7d_pct,message:"Protocol TVL is down "+Math.abs(tvlTrend.change_7d_pct).toFixed(1)+"% versus the snapshot from roughly 7 days earlier. Check whether this reflects withdrawals, asset-price beta or methodology changes."});
+  }
+  if(funding8&&funding8.value<=0.01&&spotVolume?.change_24h_pct!==null&&derivativesVolume?.change_24h_pct!==null&&spotVolume?.change_24h_pct>derivativesVolume?.change_24h_pct){
+    driverSignals.push({type:"spot_led_volume",severity:"watch",metric:"funding_rate_8h_normalized_pct",change_pct:spotVolume.change_24h_pct-derivativesVolume.change_24h_pct,message:"8h-normalized funding is at or below 0.01%, while the sampled spot venue's 24h volume growth exceeds Binance perpetual quote-volume growth by "+(spotVolume.change_24h_pct-derivativesVolume.change_24h_pct).toFixed(1)+" percentage points. Spot-led demand candidate; venues differ and this does not prove net accumulation."});
+  }
+  if(funding8&&funding8.value<=0.01&&oiTrend?.change_24h_pct!==null&&oiTrend?.change_24h_pct<=-15){
+    driverSignals.push({type:"low_funding_oi_contraction",severity:"watch",metric:"open_interest_usd",change_pct:oiTrend.change_24h_pct,message:"8h-normalized funding is at or below 0.01% and Binance perpetual open interest is down "+Math.abs(oiTrend.change_24h_pct).toFixed(1)+"% versus roughly 24h earlier. Possible leverage reduction, not proof of a liquidation flush."});
+  }
+  if(oiTrend?.change_24h_pct!==null&&oiTrend?.change_24h_pct>=15&&price24&&price24.value<0){
+    driverSignals.push({type:"oi_rises_price_falls",severity:"warning",metric:"open_interest_usd",change_pct:oiTrend.change_24h_pct,message:"Binance perpetual open interest is up "+oiTrend.change_24h_pct.toFixed(1)+"% while the observed 24h spot price change is negative. Could reflect new shorts or hedging; directional intent is unknown."});
   }
   if(price24&&Number.isFinite(price24.value))reasons.push("Observed single-venue 24h spot change: "+price24.value.toFixed(2)+"%. This is price context, not a causal explanation.");
   return {
