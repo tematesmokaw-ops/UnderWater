@@ -45,7 +45,8 @@ jobs:
         run: |
           set -euo pipefail
           vercel curl "$BASE_URL/" > /tmp/atlas-home.html
-          vercel curl "$BASE_URL/decision" > /tmp/atlas-decision.html
+          vercel curl "$BASE_URL/decision.html" > /tmp/atlas-decision.html
+          grep -q 'id="rows"' /tmp/atlas-decision.html
           vercel curl "$BASE_URL/decisions" > /tmp/atlas-decisions.html
           grep -q "DECISION DESK" /tmp/atlas-decisions.html
           vercel curl "$BASE_URL/lookup" > /tmp/atlas-lookup.html
@@ -57,7 +58,7 @@ jobs:
           vercel curl "$BASE_URL/api/lookup" -X POST -H "Content-Type: application/json" -d '{"q":"0xa1606E03121b94e73dE7338b32C2b1f42986F91e","type":"wallet","chain":"ethereum"}' > /tmp/atlas-wallet-api.json
           node -e "const d=require('/tmp/atlas-wallet-api.json'); if(!d.ok || d.kind !== 'wallet' || !(d.transactions_sampled > 0)) process.exit(1); console.log('PASS: production Quick Lookup wallet API returns indexed EVM activity');"
           vercel curl "$BASE_URL/api/decision-terminal" > /tmp/atlas-decision-terminal.json
-          node -e "const d=require('/tmp/atlas-decision-terminal.json'); if(!d.configured || !Array.isArray(d.decisions) || !d.decisions.every(x=>Array.isArray(x.factor_evidence) && Array.isArray(x.driver_signals) && Array.isArray(x.headline_leads))) process.exit(1); console.log('PASS: decision API includes metric-level evidence, driver flags and headline leads');"
+          node -e "const d=require('/tmp/atlas-decision-terminal.json'); if(!d.configured || !Array.isArray(d.decisions) || d.decisions.length===0 || !d.decisions.every(x=>Array.isArray(x.factor_evidence) && Array.isArray(x.driver_signals) && Array.isArray(x.headline_leads))) process.exit(1); console.log('PASS: decision API includes metric-level evidence, driver flags and headline leads');"
       - name: Install Chromium browser test runner
         run: |
           npm init -y
@@ -75,12 +76,13 @@ jobs:
           const decisionPage = fs.readFileSync('/tmp/atlas-decision.html');
           const lookupPage = fs.readFileSync('/tmp/atlas-lookup.html');
           const decisionData = JSON.parse(fs.readFileSync('/tmp/atlas-decision-terminal.json', 'utf8'));
+          if (!decisionData.decisions || decisionData.decisions.length === 0) throw new Error('Decision API returned zero assets');
           const tokenData = JSON.parse(fs.readFileSync('/tmp/atlas-lookup-api.json', 'utf8'));
           const walletData = JSON.parse(fs.readFileSync('/tmp/atlas-wallet-api.json', 'utf8'));
           const json = (res, data) => { res.writeHead(200, {'content-type':'application/json'}); res.end(JSON.stringify(data)); };
           const server = http.createServer((req, res) => {
             if (req.method === 'GET' && req.url === '/') { res.writeHead(200, {'content-type':'text/html'}); return res.end(home); }
-            if (req.method === 'GET' && req.url === '/decision') { res.writeHead(200, {'content-type':'text/html'}); return res.end(decisionPage); }
+            if (req.method === 'GET' && req.url === '/decision.html') { res.writeHead(200, {'content-type':'text/html'}); return res.end(decisionPage); }
             if (req.method === 'GET' && req.url === '/lookup') { res.writeHead(200, {'content-type':'text/html'}); return res.end(lookupPage); }
             if (req.method === 'GET' && req.url.startsWith('/api/decision-terminal')) return json(res, decisionData);
             if (req.method === 'POST' && req.url.startsWith('/api/lookup')) {
@@ -121,7 +123,7 @@ jobs:
               const visible=await page.locator('.view:not(.hide)').count();
               if(visible!==1)throw new Error('Tab '+id+' did not activate exactly one view');
             }
-            await page.goto('http://127.0.0.1:4173/decision',{waitUntil:'domcontentloaded'});
+            await page.goto('http://127.0.0.1:4173/decision.html',{waitUntil:'domcontentloaded'});
             await page.locator('#rows tr[data-i]').first().waitFor({timeout:20000});
             await page.locator('#rows tr[data-i]').first().click();
             await page.locator('#detail.show').waitFor({timeout:5000});
