@@ -8,7 +8,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: atlas-preview-tests
+  group: atlas-preview-tests-final
   cancel-in-progress: true
 
 jobs:
