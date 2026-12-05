@@ -32,7 +32,7 @@ function render(data){
    return '<div class="reason">['+esc(h.source)+'] '+(href?'<a href="'+esc(href)+'" target="_blank" rel="noopener noreferrer">'+esc(h.title)+'</a>':esc(h.title))+' · '+esc(h.category)+' · headline lead only</div>';
   }).join("");
   $("detail").classList.add("show");
-  const rel=Number.isFinite(Number(x.relative_to_btc_24h_pct))?((x.relative_to_btc_24h_pct>0?"+":"")+x.relative_to_btc_24h_pct.toFixed(2)+" percentage points"):"unavailable";
+  const rel=x.relative_to_btc_24h_pct!==null&&x.relative_to_btc_24h_pct!==undefined&&Number.isFinite(Number(x.relative_to_btc_24h_pct))?((x.relative_to_btc_24h_pct>0?"+":"")+x.relative_to_btc_24h_pct.toFixed(2)+" percentage points"):"unavailable";
   $("detail").innerHTML='<b>'+esc(x.symbol)+' · '+esc(x.status)+'</b><div class="reason">Evidence coverage: '+Math.round(x.confidence*100)+'% · Latest evidence: '+esc(x.latest_observation_at||"none")+'</div><div class="reason">24h relative to BTC: '+esc(rel)+'</div><div class="reason">Evidence families: '+esc(x.evidence_categories.join(", ")||"none")+'</div><div class="reason"><b>RESEARCH FLAGS</b></div>'+(signals||'<div class="reason">No rule-based fundamental divergence detected from available history.</div>')+'<div class="reason"><b>MEASURED FACTORS</b></div>'+(metrics||'<div class="reason">No metric-level history available yet.</div>')+'<div class="reason"><b>HEADLINE LEADS · NOT CAUSAL PROOF</b></div>'+(headlines||'<div class="reason">No asset-matched headlines in the last seven days.</div>')+x.reasons.map(r=>'<div class="reason">• '+esc(r)+'</div>').join("")+'<div class="reason">Execution mode: PAPER ONLY</div>';
  }));
  event("[INGEST] "+d.length+" assets loaded; "+data.observation_count+" stored observations in the 30-day window.");
