@@ -67,11 +67,12 @@ async function walletSol(address){
 }
 async function tokenLookup(address){
   const pairsData=await safe("https://api.dexscreener.com/latest/dex/tokens/"+address);
-  const pairs=(pairsData?.pairs||[]).filter(p=>p.baseToken?.address?.toLowerCase()===address.toLowerCase()||p.quoteToken?.address?.toLowerCase()===address.toLowerCase());
+  const addressEquals=(candidate,chainId)=>String(chainId||"").toLowerCase()==="solana"?String(candidate||"")===address:String(candidate||"").toLowerCase()===address.toLowerCase();
+  const pairs=(pairsData?.pairs||[]).filter(p=>addressEquals(p.baseToken?.address,p.chainId)||addressEquals(p.quoteToken?.address,p.chainId));
   pairs.sort((a,b)=>(n(b.liquidity?.usd)||0)-(n(a.liquidity?.usd)||0));
   const p=pairs[0]||null;
   if(!p)return {kind:"token",address,found:false,error:err(pairsData)||"No exact contract match found on DexScreener. Confirm chain and address."};
-  const baseIsToken=p.baseToken.address.toLowerCase()===address.toLowerCase();
+  const baseIsToken=addressEquals(p.baseToken.address,p.chainId);
   const token=baseIsToken?p.baseToken:p.quoteToken;
   const chainKey=chainForDex(p.chainId),chain=chainKey==="solana"?{id:null,host:null,label:"Solana"}:(chainKey?CHAINS[chainKey]:null);
   const protocolMapping=protocolMappingFor(chainKey,address);
