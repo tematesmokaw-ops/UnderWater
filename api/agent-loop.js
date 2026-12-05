@@ -34,7 +34,7 @@ function makeBrief(a,q,btc,eth,regime,catalysts,now){
   if(catalysts.length)reasons.push("Relevant headlines exist, but headline matching is a lead only; verify the primary source and actual token economics.");
   if(ret!==null&&btcRet!==null&&spread!==null)confidence="medium";
  }
- return {asset_id:a.asset_id,as_of:now,regime,verdict,market_score:Number(score.toFixed(2)),relative_return_24h:rel,bTC_return_24h:btcRet,eth_return_24h:ethRet,asset_return_24h:ret,volume_24h_usd:vol,spread_bps:spread,reasons,catalysts,missing_evidence:missing,confidence,execution_mode:"PAPER_ONLY"};
+ return {asset_id:a.asset_id,as_of:now,regime,verdict,market_score:Number(score.toFixed(2)),relative_return_24h:rel,btc_return_24h:btcRet,eth_return_24h:ethRet,asset_return_24h:ret,volume_24h_usd:vol,spread_bps:spread,reasons,catalysts,missing_evidence:missing,confidence,execution_mode:"PAPER_ONLY"};
 }
 module.exports=async function handler(req,res){
  if(req.method!=="POST")return res.status(405).json({error:"POST only"});
