@@ -170,30 +170,47 @@ module.exports=async function handler(req,res){
     const fundUrl=new URL(base+"/rest/v1/atlas_observations");
     fundUrl.searchParams.set("select","asset_id,source,metric,observed_at,value,unit,quality_grade,stale_after_seconds");
     fundUrl.searchParams.set("metric","like.protocol_*");
-    fundUrl.searchParams.set("observed_at","gte."+new Date(now()-30*86400000).toISOString());
+    fundUrl.searchParams.set("observed_at","gte."+new Date(now()-8*86400000).toISOString());
     fundUrl.searchParams.set("order","observed_at.desc");
-    fundUrl.searchParams.set("limit","6000");
+    fundUrl.searchParams.set("limit","1000");
+    const volumeUrl=new URL(base+"/rest/v1/atlas_observations");
+    volumeUrl.searchParams.set("select","asset_id,source,metric,observed_at,value,unit,quality_grade,stale_after_seconds,payload");
+    volumeUrl.searchParams.set("source","eq.Crypto.com");
+    volumeUrl.searchParams.set("metric","in.(spot_volume_24h_usd,spot_change_24h_pct)");
+    volumeUrl.searchParams.set("payload->>sampling_interval_hours","eq.24");
+    volumeUrl.searchParams.set("observed_at","gte."+new Date(now()-8*86400000).toISOString());
+    volumeUrl.searchParams.set("order","observed_at.desc");
+    volumeUrl.searchParams.set("limit","1000");
+    const derivativesUrl=new URL(base+"/rest/v1/atlas_observations");
+    derivativesUrl.searchParams.set("select","asset_id,source,metric,observed_at,value,unit,quality_grade,stale_after_seconds,payload");
+    derivativesUrl.searchParams.set("source","eq.Binance Futures");
+    derivativesUrl.searchParams.set("metric","in.(funding_rate_last_pct,funding_rate_8h_normalized_pct,open_interest_usd,perpetual_quote_volume_24h_usd)");
+    derivativesUrl.searchParams.set("observed_at","gte."+new Date(now()-8*86400000).toISOString());
+    derivativesUrl.searchParams.set("order","observed_at.desc");
+    derivativesUrl.searchParams.set("limit","1000");
     const obsUrl=new URL(base+"/rest/v1/atlas_observations");
     obsUrl.searchParams.set("select","asset_id,source,metric,observed_at,value,unit,quality_grade,stale_after_seconds");
-    obsUrl.searchParams.set("observed_at","gte."+new Date(now()-30*86400000).toISOString());
+    obsUrl.searchParams.set("observed_at","gte."+new Date(now()-2*86400000).toISOString());
     obsUrl.searchParams.set("metric","not.like.protocol_*");
     obsUrl.searchParams.set("order","observed_at.desc");
     obsUrl.searchParams.set("limit","2000");
-    // Two bounded, batched reads; no per-token RPC calls.
-    const [ar,or,fr,nr,tr]=await Promise.all([
+    // Bounded batched reads; slow-factor history is isolated from high-frequency market observations.
+    const [ar,or,fr,vr,dr,nr,tr]=await Promise.all([
       fetch(assetsUrl,{headers,signal:timeout()}),
       fetch(obsUrl,{headers,signal:timeout()}),
       fetch(fundUrl,{headers,signal:timeout()}),
+      fetch(volumeUrl,{headers,signal:timeout()}),
+      fetch(derivativesUrl,{headers,signal:timeout()}),
       fetch(newsUrl,{headers,signal:timeout()}),
       fetch("https://api.crypto.com/exchange/v1/public/get-tickers",{headers:{Accept:"application/json"},signal:timeout()}).catch(()=>null)
     ]);
-    if(ar.status===429||or.status===429||fr.status===429||nr.status===429){
-      const retry=ar.status===429?ar.headers.get("retry-after"):or.status===429?or.headers.get("retry-after"):fr.status===429?fr.headers.get("retry-after"):nr.headers.get("retry-after");
+    if(ar.status===429||or.status===429||fr.status===429||vr.status===429||dr.status===429||nr.status===429){
+      const retry=ar.status===429?ar.headers.get("retry-after"):or.status===429?or.headers.get("retry-after"):fr.status===429?fr.headers.get("retry-after"):vr.status===429?vr.headers.get("retry-after"):dr.status===429?dr.headers.get("retry-after"):nr.headers.get("retry-after");
       if(retry)res.setHeader("Retry-After",retry);
       return send(res,429,{error:"Database rate limit reached; wait before retrying.",decisions:[]});
     }
-    if(!ar.ok||!or.ok||!fr.ok||!nr.ok) return send(res,502,{error:"Research read failed",upstream_statuses:[ar.status,or.status,fr.status,nr.status],decisions:[]});
-    const [assets,observations,fundamentals,news]=await Promise.all([ar.json(),or.json(),fr.json(),nr.json()]);
+    if(!ar.ok||!or.ok||!fr.ok||!vr.ok||!dr.ok||!nr.ok) return send(res,502,{error:"Research read failed",upstream_statuses:[ar.status,or.status,fr.status,vr.status,dr.status,nr.status],decisions:[]});
+    const [assets,observations,fundamentals,volumeHistory,derivativesHistory,news]=await Promise.all([ar.json(),or.json(),fr.json(),vr.json(),dr.json(),nr.json()]);
     let liveMarket;
     if(!tr||!tr.ok) liveMarket={observations:[],unavailable:assets.map(a=>a.symbol),source:"Crypto.com",error:"Public ticker feed unavailable"};
     else {
@@ -202,8 +219,13 @@ module.exports=async function handler(req,res){
         ?getLiveMarketObservations(assets,tickerBody.result.data)
         :{observations:[],unavailable:assets.map(a=>a.symbol),source:"Crypto.com",error:"Invalid public ticker response"};
     }
-    const byAsset=new Map();
-    for(const o of [...observations,...fundamentals,...liveMarket.observations]){if(!o.asset_id)continue;if(!byAsset.has(o.asset_id))byAsset.set(o.asset_id,[]);byAsset.get(o.asset_id).push(o);}
+    const byAsset=new Map(),mergedObservations=new Map();
+    for(const o of [...fundamentals,...volumeHistory,...derivativesHistory,...observations,...liveMarket.observations]){
+      if(!o.asset_id)continue;
+      const key=[o.asset_id,o.metric,o.observed_at].join("|");
+      if(!mergedObservations.has(key))mergedObservations.set(key,o);
+    }
+    for(const o of mergedObservations.values()){if(!byAsset.has(o.asset_id))byAsset.set(o.asset_id,[]);byAsset.get(o.asset_id).push(o);}
     const newsByAsset=new Map();
     for(const item of news){if(!item.asset_id)continue;if(!newsByAsset.has(item.asset_id))newsByAsset.set(item.asset_id,[]);newsByAsset.get(item.asset_id).push({source:item.source,title:item.title,url:item.url,published_at:item.published_at,category:item.category,sentiment:item.sentiment,relevance_score:item.relevance_score,classification:"headline match only; verify source and causality"});}
     const ts=now();
