@@ -13,12 +13,12 @@
 <p class="foot">Market attribution uses a single Crypto.com public spot venue and 24h ticker change. It cannot prove causality or institutional flows. Headlines are keyword-matched RSS leads. On-chain flows, active wallets, fees, unlocks, audits and cross-venue order-book depth remain separate evidence requirements. All output is PAPER ONLY; no wallet signing or order submission exists.</p>
 </div>
 <script>
-const $=id=>document.getElementById(id);let current=[],protocols=[],protocolObservations=[];
+const $=id=>document.getElementById(id);let current=[],protocols=[],protocolObservations=[],tokenMechanisms=[],tokenEconomicObservations=[];
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const pct=x=>x==null?"—":(x>0?"+":"")+Number(x).toFixed(2)+"%";
 function klass(v){return /HARD STOP|WEAKNESS|DIVERGENCE/.test(v)?"bad":/STRENGTH/.test(v)?"good":/MARKET-LED/.test(v)?"warn":"muted";}
 function render(d){
- current=d.briefs||[];protocols=d.protocols||[];protocolObservations=d.protocol_observations||[];$("assets").textContent=current.length;$("alerts").textContent=(d.alerts||[]).length;
+ current=d.briefs||[];protocols=d.protocols||[];protocolObservations=d.protocol_observations||[];tokenMechanisms=d.token_mechanisms||[];tokenEconomicObservations=d.token_economic_observations||[];$("assets").textContent=current.length;$("alerts").textContent=(d.alerts||[]).length;
  const last=(d.runs||[])[0];$("run").textContent=last?last.status.toUpperCase():"NONE";
  const regime=current[0]?.regime||"WAITING";$("regime").textContent=regime;$("regime").className=regime==="RISK-OFF"?"bad":regime==="RISK-ON"?"good":"";
  $("stamp").textContent="Updated "+new Date(d.generated_at).toLocaleString();
@@ -57,7 +57,25 @@ function protocolContext(assetId){
   return '<div class="reason"><b>PROTOCOL CONTEXT — NOT TOKEN VALUE CAPTURE</b><div>'+esc(p.protocol_name)+' · '+esc(p.chain_scope||"chain scope unspecified")+' · linkage: '+esc(p.token_linkage_status)+'</div><div class="muted small">'+esc(p.relationship_note)+'</div>'+(href?'<div class="small"><a target="_blank" rel="noopener noreferrer" href="'+esc(href)+'">Official project site</a></div>':"")+(items?'<div class="muted small">Latest three historical snapshots per metric/window; rolling windows are sampled on the 12-hour collector schedule.</div>'+items:'<div class="muted small">No scheduled evidence snapshot available yet.</div>')+'<div class="muted small">Protocol-level figures are not included in this asset’s evidence score or verdict.</div></div>';
  }).join("");
 }
-function show(x){$("detail").innerHTML='<div class="panel"><div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap"><b>'+esc(x.asset_id)+' · '+esc(x.verdict)+'</b><span class="tag">As of '+esc(new Date(x.as_of).toLocaleString())+'</span></div><div class="reason"><b>Why this verdict?</b><ul>'+(x.reasons||[]).map(r=>'<li>'+esc(r)+'</li>').join("")+'</ul></div>'+protocolContext(x.asset_id)+'<div class="reason"><b>Relevant headlines</b>'+(x.catalysts||[]).map(n=>'<p><a target="_blank" rel="noopener" href="'+esc(n.url)+'">'+esc(n.source+": "+n.title)+'</a> <span class="muted small">('+esc(n.category)+", "+esc(n.sentiment)+")</span></p>").join("")||'<p class="muted">No headline match found. Absence of headlines is not proof of no catalyst.</p>'+'</div><div class="reason"><b>What we still need</b><ul>'+(x.missing_evidence||[]).map(m=>'<li>'+esc(m)+'</li>').join("")+'</ul></div><div class="muted small">Confidence: '+esc(x.confidence)+' · market score is not a return probability · execution mode: PAPER ONLY</div></div>';}
+function tokenEconomics(assetId){
+ const mapped=tokenMechanisms.filter(m=>m.asset_id===assetId);
+ if(!mapped.length)return '<div class="reason"><b>TOKEN VALUE-CAPTURE EVIDENCE</b><div class="muted small">No documented token-specific mechanism is currently mapped. Missing evidence is not evidence of zero value capture.</div></div>';
+ return '<div class="reason"><b>TOKEN VALUE-CAPTURE EVIDENCE</b><div class="muted small">Mechanism documentation and measured observations are kept separate. Burns reduce supply; they are not cash distributions. Emissions-funded staking rewards are not protocol revenue.</div>'+
+ mapped.map(m=>{
+  const rows=tokenEconomicObservations.filter(o=>o.mechanism_id===m.mechanism_id).sort((a,b)=>Date.parse(b.observed_at)-Date.parse(a.observed_at));
+  const groups=new Map();for(const o of rows){if(!groups.has(o.metric))groups.set(o.metric,[]);if(groups.get(o.metric).length<3)groups.get(o.metric).push(o);}
+  const history=[...groups.values()].flat().sort((a,b)=>Date.parse(b.observed_at)-Date.parse(a.observed_at));
+  const observations=history.map(o=>{
+   const value=Number(o.value),formatted=Number.isFinite(value)?new Intl.NumberFormat("en-US",{maximumFractionDigits:6}).format(value)+" "+o.unit:String(o.value);
+   const source=safeHref(o.source_url),method=safeHref(o.methodology_url);
+   const block=o.block_height?' · block '+esc(o.block_height):'';
+   return '<div class="reason"><b>'+esc(o.metric.replace(/_/g," "))+'</b>: '+esc(formatted)+' · '+esc((o.evidence_grade||"unrated").toUpperCase())+' · '+esc(new Date(o.observed_at).toLocaleString())+block+(source?' · <a target="_blank" rel="noopener noreferrer" href="'+esc(source)+'">source</a>':'')+(method?' · <a target="_blank" rel="noopener noreferrer" href="'+esc(method)+'">method</a>':'')+'<div class="muted small">'+esc(o.methodology)+'</div></div>';
+  }).join("");
+  const source=safeHref(m.official_source_url),secondary=safeHref(m.secondary_source_url);
+  return '<div class="reason"><b>'+esc(m.asset_id.toUpperCase())+' · '+esc(m.mechanism_type.replace(/_/g," "))+'</b> <span class="tag">'+esc(m.mechanism_status)+'</span><div>'+esc(m.description)+'</div><div class="muted small">Beneficiary: '+esc(m.beneficiary.replace(/_/g," "))+' · Directness: '+esc(m.directness.replace(/_/g," "))+' · Holder cashflow: '+(m.holder_cashflow?'documented':'not established')+'</div><div class="muted small">'+esc(m.economic_boundary)+'</div><div class="small">'+(source?'<a target="_blank" rel="noopener noreferrer" href="'+esc(source)+'">Official mechanism source</a>':"")+(secondary?' · <a target="_blank" rel="noopener noreferrer" href="'+esc(secondary)+'">Additional source</a>':"")+'</div>'+(observations||'<div class="muted small">Mechanism is documented; no scheduled numeric observation is available yet. Do not infer activity from the mechanism description.</div>')+'</div>';
+ }).join("")+'</div>';
+}
+function show(x){$("detail").innerHTML='<div class="panel"><div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap"><b>'+esc(x.asset_id)+' · '+esc(x.verdict)+'</b><span class="tag">As of '+esc(new Date(x.as_of).toLocaleString())+'</span></div><div class="reason"><b>Why this verdict?</b><ul>'+(x.reasons||[]).map(r=>'<li>'+esc(r)+'</li>').join("")+'</ul></div>'+protocolContext(x.asset_id)+tokenEconomics(x.asset_id)+'<div class="reason"><b>Relevant headlines</b>'+(x.catalysts||[]).map(n=>'<p><a target="_blank" rel="noopener" href="'+esc(n.url)+'">'+esc(n.source+": "+n.title)+'</a> <span class="muted small">('+esc(n.category)+", "+esc(n.sentiment)+")</span></p>").join("")||'<p class="muted">No headline match found. Absence of headlines is not proof of no catalyst.</p>'+'</div><div class="reason"><b>What we still need</b><ul>'+(x.missing_evidence||[]).map(m=>'<li>'+esc(m)+'</li>').join("")+'</ul></div><div class="muted small">Confidence: '+esc(x.confidence)+' · market score is not a return probability · execution mode: PAPER ONLY</div></div>';}
 async function load(){const b=$("refresh");b.disabled=true;$("status").textContent="Reading latest briefs…";try{const r=await fetch("/api/decision-brief",{headers:{Accept:"application/json"},cache:"no-store"});const d=await r.json();if(!r.ok)throw new Error(d.error||"HTTP "+r.status);render(d);$("status").textContent="Decision data loaded · auto-refresh every 60s";}catch(e){$("status").textContent="Load failed: "+e.message;}finally{b.disabled=false;}}
 $("refresh").addEventListener("click",load);load();setInterval(load,60000);
 </script></body></html>

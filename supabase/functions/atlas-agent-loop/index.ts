@@ -352,6 +352,14 @@ Deno.serve(async(req)=>{
   errors.push(...(derivatives.errors||[]));
   const holders=await collectHolderSnapshots();
   errors.push(...(holders.errors||[]));
+  let tokenEconomics:any={observations_written:0,warnings:[],error:null};
+  try{
+   const economicsResponse=await fetch(SUPABASE_URL+"/functions/v1/atlas-token-economics",{method:"POST",headers:{...headers(),"Content-Type":"application/json","x-atlas-secret":supplied},body:"{}",signal:timeout(15000)});
+   const economicsBody=await economicsResponse.json();
+   if(!economicsResponse.ok||economicsBody?.ok!==true)throw new Error(economicsBody?.error||"Token economics collector HTTP "+economicsResponse.status);
+   tokenEconomics=economicsBody;
+  }catch(e){tokenEconomics.error=String((e as Error).message||e);errors.push("Token economics collector: "+tokenEconomics.error);}
+
   const byAsset=new Map<string,any[]>();for(const item of news){if(item.asset_id){if(!byAsset.has(item.asset_id))byAsset.set(item.asset_id,[]);byAsset.get(item.asset_id)!.push({source:item.source,title:item.title,url:item.url,published_at:item.published_at,category:item.category,sentiment:item.sentiment,classification:"headline lead only"});}}
   for(const b of briefs){b.catalysts=(byAsset.get(b.asset_id)||[]).slice(0,5);if(b.catalysts.length)b.reasons.push("Headline matches found: "+b.catalysts.length+". Treat as leads; causal attribution is not established.");}
   const newsWritten=await dbWrite("atlas_news_events",news,"content_hash");
@@ -365,7 +373,7 @@ Deno.serve(async(req)=>{
   const holderRowsWritten=await dbWrite("atlas_observations",holders.rows||[],"asset_id,source,metric,observed_at");
   const briefsWritten=await dbWrite("atlas_decision_briefs",briefsToWrite,"asset_id,as_of");
   const alertsCreated=await dbWrite("atlas_alerts",alerts,"dedupe_key");
-  const run={started_at:started,finished_at:new Date().toISOString(),status:errors.length?"partial":"success",assets_seen:assets.length,quotes_written:quotesWritten,briefs_written:briefsWritten,news_written:newsWritten,errors,metadata:{matched_quotes:matched,market_provider:"Crypto.com",news_sources:["CoinDesk","Decrypt"],market_regime:regime,alerts_created:alertsCreated,fundamentals_protocols:fundamentals.protocols||0,fundamentals_written:fundamentalsWritten,briefs_considered:briefs.length,briefs_skipped:briefs.length-briefsToWrite.length,fundamentals_skipped:Boolean(fundamentals.skipped),fundamentals_errors:fundamentals.errors||[],fundamentals_warnings:fundamentals.warnings||[],derivatives_pairs:derivatives.pairs||0,derivatives_written:derivativesWritten,derivatives_skipped:Boolean(derivatives.skipped),derivatives_unavailable:derivatives.unavailable||[],derivatives_errors:derivatives.errors||[],holder_tokens:holders.tokens||0,holder_rows_written:holderRowsWritten,holder_skipped:Boolean(holders.skipped),holder_unavailable:holders.unavailable||[],holder_errors:holders.errors||[],execution_mode:"PAPER_ONLY"}};
+  const run={started_at:started,finished_at:new Date().toISOString(),status:errors.length?"partial":"success",assets_seen:assets.length,quotes_written:quotesWritten,briefs_written:briefsWritten,news_written:newsWritten,errors,metadata:{matched_quotes:matched,market_provider:"Crypto.com",news_sources:["CoinDesk","Decrypt"],market_regime:regime,alerts_created:alertsCreated,fundamentals_protocols:fundamentals.protocols||0,fundamentals_written:fundamentalsWritten,briefs_considered:briefs.length,briefs_skipped:briefs.length-briefsToWrite.length,fundamentals_skipped:Boolean(fundamentals.skipped),fundamentals_errors:fundamentals.errors||[],fundamentals_warnings:fundamentals.warnings||[],derivatives_pairs:derivatives.pairs||0,derivatives_written:derivativesWritten,derivatives_skipped:Boolean(derivatives.skipped),derivatives_unavailable:derivatives.unavailable||[],derivatives_errors:derivatives.errors||[],holder_tokens:holders.tokens||0,holder_rows_written:holderRowsWritten,holder_skipped:Boolean(holders.skipped),holder_unavailable:holders.unavailable||[],holder_errors:holders.errors||[],token_economics_written:tokenEconomics.observations_written||0,token_economics_warnings:tokenEconomics.warnings||[],token_economics_error:tokenEconomics.error||null,execution_mode:"PAPER_ONLY"}};
   await dbWrite("atlas_agent_runs",[run]);
   return new Response(JSON.stringify({ok:true,...run,market_regime:regime,source:"LIVE_PUBLIC_DATA",execution:"PAPER_ONLY"}),{headers:{"Content-Type":"application/json"}});
  }catch(e){return new Response(JSON.stringify({ok:false,error:String((e as Error).message||e)}),{status:502,headers:{"Content-Type":"application/json"}});}
