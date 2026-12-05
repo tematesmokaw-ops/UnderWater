@@ -177,7 +177,6 @@ module.exports=async function handler(req,res){
     volumeUrl.searchParams.set("select","asset_id,source,metric,observed_at,value,unit,quality_grade,stale_after_seconds,payload");
     volumeUrl.searchParams.set("source","eq.Crypto.com");
     volumeUrl.searchParams.set("metric","in.(spot_volume_24h_usd,spot_change_24h_pct)");
-    volumeUrl.searchParams.set("payload->>sampling_interval_hours","eq.24");
     volumeUrl.searchParams.set("observed_at","gte."+new Date(now()-8*86400000).toISOString());
     volumeUrl.searchParams.set("order","observed_at.desc");
     volumeUrl.searchParams.set("limit","1000");
