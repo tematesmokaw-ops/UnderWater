@@ -20,21 +20,22 @@ Each successful five-minute pass currently:
 
 The news feeds are fetched concurrently to reduce timeout risk. Partial source failures are logged in `atlas_agent_runs`; a successful market-data write does not imply every news provider succeeded.
 
-## Fundamentals and derivatives collectors
+## Scheduled protocol evidence and derivatives
 
-These are separate twelve-hour collectors inside the five-minute loop. A versioned freshness gate prevents repeated upstream requests between collection windows.
+### DeFiLlama protocol evidence (scheduled every 12 hours)
 
-### DeFiLlama project economics
+The five curated project mappings are stored in `atlas_protocol_registry`:
+- Chainlink → LINK (research-context association only)
+- NEAR Protocol → NEAR (aggregated ecosystem context)
+- Render Network BME → RENDER (current Solana BME; legacy Ethereum RNDR excluded)
+- Venice → VVV (on-chain buy-and-burn remains distinct from subscriptions, API revenue and DIEM)
+- Ondo Finance → ONDO (parent protocol aggregates multiple RWA products and chains)
 
-Curated project mappings currently cover:
-- LINK → Chainlink
-- NEAR → NEAR Protocol
-- RENDER → Render Network BME (current Solana RENDER model, not legacy Ethereum RNDR)
-- VVV → Venice
+The collector runs inside the five-minute Supabase agent loop, with a 12-hour freshness gate. Each pass stores timestamped rolling 24h, 7d and 30d fees, revenue and holders-revenue snapshots plus latest TVL in `atlas_protocol_observations`. These are historical snapshots, not a reconstruction of every intraday transaction. Each row retains source URL, methodology URL when supplied, window, period boundaries, quality, freshness, coverage and collector version.
 
-Metrics: protocol TVL; fees, revenue and holder revenue over 24h, 7d and 30d. Data is project-level, not proof that all reported economics accrue to the token. Venice on-chain buy-and-burn metrics exclude off-chain subscription/API/DIEM revenue. NEAR's aggregate metrics include multiple product surfaces. Render's mapping follows the current BME model.
+**Attribution boundary:** every current row has `evidence_scope=protocol_level`, `token_asset_id=NULL` and `token_linkage_status=not_established`. A `watchlist_asset_id` on the registry is only a navigation/research-context association. It does not assert that project fees accrue to the associated token. The database constraint rejects a token-specific observation unless it names a token, declares a direct mechanism and includes methodology evidence. Gross fees, protocol revenue and holders revenue remain separate metrics.
 
-A reconciliation check downgrades inconsistent 24h revenue/holder-revenue observations when reported revenue exceeds fees or holder revenue exceeds revenue. The Decision Terminal must prefer usable-quality observations when metrics share a timestamp.
+Legacy DeFiLlama `protocol_*` rows previously stored under token asset IDs are preserved for audit history, downgraded to low quality and flagged as legacy protocol context. They are no longer fetched into token-level decision scoring. The Decision Desk shows the new protocol feed in a separate panel labelled **PROTOCOL CONTEXT — NOT TOKEN VALUE CAPTURE**.
 
 ### Binance USDⓈ-M public derivatives data
 
@@ -45,7 +46,7 @@ The collector validates symbols against Binance `exchangeInfo` and only uses act
 - rolling 24h perpetual quote volume;
 - mark price and next funding time.
 
-This is one exchange, not consolidated market-wide derivatives coverage. Pair-symbol matching is not canonical token-contract verification. In the first successful pass, 14 of 15 Tier 1–2 symbols were available; CRO had no matching USDT perpetual and is reported unavailable rather than guessed. The 8h normalization is a linear prorating approximation and must be read with the source interval.
+This is one exchange, not consolidated market-wide derivatives coverage. Pair-symbol matching is not canonical token-contract verification. The 8h normalization is a linear prorating approximation and must be read with the source interval.
 
 ## Quick Lookup and wallet research
 
@@ -55,15 +56,15 @@ Security screening and source verification are informational checks, not a subst
 
 ## Identity governance
 
-The following canonical asset identities have been checked against project documentation:
-- LINK — Ethereum Mainnet ERC-20
-- NEAR — native NEAR asset
-- TAO — native Bittensor asset
-- RENDER — current Solana SPL mint
-- VVV — Base ERC-20
-- ONDO — Ethereum Mainnet ERC-20
+The canonical identity registry distinguishes native assets (no contract on their native network) from deployed token contracts. The latest first-party verification pass records:
+- Native assets: BTC, CRO, DOT, ETH, FIL, HBAR, ICP, INJ, NEAR, SOL, TAO and ZEC.
+- Verified token deployments: DEGEN (Base), FET (Ethereum primary; BNB and Fetch/Cosmos representations also documented), GRT (Arbitrum One primary; Ethereum representation also documented), LINK (Ethereum), ONDO (Ethereum), RENDER (Solana), VIRTUAL (Base primary; Ethereum and Solana representations also documented), VVV (Base).
+- Still unverified: BRETT, PENGU and TOSHI. Candidate addresses found in secondary listings are not promoted to canonical contract fields without first-party issuer confirmation.
+- Hard-stopped: AGT, AUT, KERNEL and SAHARA. No symbol-only mapping or market/holder attribution is allowed for these assets.
 
-SAHARA is hard-stopped because available contract references conflict and the official contract has not been independently confirmed. AGT, AUT and KERNEL also remain hard-stopped pending identity resolution. VIRTUAL remains unverified until its canonical project source is confirmed in the registry.
+For multi-chain tokens, the registry's `chain` and `contract_address` identify the selected canonical deployment; alternate official deployments are recorded separately in metadata. Native assets intentionally have a null `contract_address` and `native_asset=true`. A null contract is not an identity failure for a native coin.
+
+Unverified assets no longer receive symbol-only market quote attribution in the agent loop. They remain visible as research-only until a first-party contract, mint or native-asset identifier is confirmed.
 
 ## Decision logic and limitations
 
