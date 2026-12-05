@@ -30,10 +30,43 @@ const rpcCallFallback = async (urls: string[], method: string, params: unknown[]
   for (const url of urls) { try { return await rpcCall(url, method, params); } catch (e) { lastError = e; } }
   throw lastError || new Error(method + " RPC unavailable");
 };
+const rpcBatchCallFallback = async (urls: string[], requests: Record<string, unknown>[]) => {
+  let lastError: unknown = null;
+  for (const url of urls) {
+    try {
+      const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify(requests), signal: timeout(12000) });
+      if (!r.ok) throw new Error("eth_getBlockByNumber batch HTTP " + r.status);
+      const body = await r.json();
+      if (!Array.isArray(body)) throw new Error("RPC provider does not support JSON-RPC batches");
+      return body;
+    } catch (e) { lastError = e; }
+  }
+  throw lastError || new Error("JSON-RPC batch unavailable");
+};
+const fetchBlockTimes = async (blockNumbers: string[], urls: string[]) => {
+  const blockTimes = new Map<string, string>();
+  const unique = [...new Set(blockNumbers.map(x => String(x).toLowerCase()))];
+  const chunks: string[][] = [];
+  for (let i = 0; i < Math.min(unique.length, 100); i += 100) chunks.push(unique.slice(i, i + 100));
+  for (let i = 0; i < chunks.length; i += 4) {
+    const results = await Promise.all(chunks.slice(i, i + 4).map(async chunk => {
+      const requests = chunk.map((hex, index) => ({ jsonrpc: "2.0", id: index + 1, method: "eth_getBlockByNumber", params: [hex, false] }));
+      try { return await rpcBatchCallFallback(urls, requests); } catch { return []; }
+    }));
+    for (let j = 0; j < results.length; j++) {
+      const chunk = chunks[i + j];
+      for (const item of results[j] || []) {
+        const hex = chunk[Number(item.id) - 1], timestamp = item.result?.timestamp;
+        if (hex && timestamp) blockTimes.set(hex, new Date(Number(BigInt(timestamp)) * 1000).toISOString());
+      }
+    }
+  }
+  return blockTimes;
+};
 const dbUpsertEvents = async (rows: Record<string, unknown>[]) => {
   if (!rows.length) return 0;
   const r = await fetch(SUPABASE_URL + "/rest/v1/atlas_token_economic_events?on_conflict=chain,tx_hash,event_index", {
-    method: "POST", headers: { ...headers(), "Content-Type": "application/json", Prefer: "resolution=ignore-duplicates,return=representation" }, body: JSON.stringify(rows), signal: timeout(12000)
+    method: "POST", headers: { ...headers(), "Content-Type": "application/json", Prefer: "resolution=merge-duplicates,return=representation" }, body: JSON.stringify(rows), signal: timeout(12000)
   });
   if (!r.ok) throw new Error("Event ledger write HTTP " + r.status + " " + (await r.text()).slice(0, 300));
   const inserted = await r.json(); return Array.isArray(inserted) ? inserted.length : 0;
@@ -274,6 +307,28 @@ Deno.serve(async (req: Request) => {
     }
 
 
+    let timestampRepairsWritten = 0;
+    const blockTimeCache = new Map<string, string>();
+    // Repair historical VVV event timestamps from Base block headers; safe to rerun because event upserts are idempotent.
+    if (verified.has("vvv")) {
+      try {
+        const rpcUrls = ["https://rpc.nodeflare.app/base/public", "https://base.api.onfinality.io/public", "https://base.nodely.dev", "https://mainnet.base.org"];
+        const existing = await dbRead("atlas_token_economic_events?select=asset_id,mechanism_id,chain,event_type,tx_hash,event_index,block_height,observed_at,amount,unit,source,source_url,evidence_grade,methodology,coverage,payload&asset_id=eq.vvv&chain=eq.Base&order=block_height.desc&limit=2000");
+        const needsRepair = (existing || []).filter((row: any) => !row.payload?.block_timestamp);
+        if (needsRepair.length) {
+          const uniqueBlocks = [...new Set(needsRepair.map((row: any) => "0x" + Number(row.block_height).toString(16)))].sort((a, b) => Number(BigInt(a)) - Number(BigInt(b)));
+          const blockNumbers = [...uniqueBlocks.slice(0, 50), ...uniqueBlocks.slice(-50)];
+          const blockTimes = await fetchBlockTimes(blockNumbers, rpcUrls);
+          for (const [hex, time] of blockTimes) blockTimeCache.set(hex, time);
+          const repaired = needsRepair.map((row: any) => {
+            const hex = "0x" + Number(row.block_height).toString(16), blockTime = blockTimes.get(hex.toLowerCase());
+            return blockTime ? { ...row, observed_at: blockTime, payload: { ...(row.payload || {}), block_timestamp: blockTime, collected_at: row.payload?.collected_at || now } } : null;
+          }).filter(Boolean);
+          if (repaired.length) timestampRepairsWritten = await dbUpsertEvents(repaired as Record<string, unknown>[]);
+        }
+      } catch (e) { warnings.push("VVV timestamp repair: " + String((e as Error).message || e)); }
+    }
+
     // VVV burn event history: verified ERC-20 Transfer events sent to the zero address.
     if (verified.has("vvv")) {
       try {
@@ -284,8 +339,12 @@ Deno.serve(async (req: Request) => {
         const latestBlock = Number(BigInt(await rpcCallFallback([baseUrl, "https://base.api.onfinality.io/public", "https://base.nodely.dev", "https://mainnet.base.org"], "eth_blockNumber", [])));
         const state = await readSyncState("vvv-burns-backfill");
         const startBlock = state?.last_block !== null && state?.last_block !== undefined ? Number(state.last_block) + 1 : 53000000;
-        const backfillEnd = Math.min(latestBlock, startBlock + 9999), liveStart = Math.max(53000000, latestBlock - 3999);
-        const ranges = startBlock <= backfillEnd ? [[startBlock, backfillEnd], [liveStart, latestBlock]] : [[liveStart, latestBlock]];
+        const lastBackfillAt = Date.parse(state?.metadata?.last_backfill_at || "1970-01-01T00:00:00Z");
+        const backfillDue = !Number.isFinite(lastBackfillAt) || Date.parse(now) - lastBackfillAt >= 15 * 60 * 1000;
+        const backfillEnd = Math.min(latestBlock, startBlock + 9999), liveStart = Math.max(53000000, latestBlock - 999);
+        const ranges: number[][] = [];
+        if (backfillDue && startBlock <= backfillEnd) ranges.push([startBlock, backfillEnd]);
+        ranges.push([liveStart, latestBlock]);
         const seenLogs = new Map<string, any>();
         for (const [from, to] of ranges) {
           const [burnLogs, mintLogs, emissionLogs] = await Promise.all([
@@ -295,20 +354,18 @@ Deno.serve(async (req: Request) => {
           ]);
           for (const log of [...(burnLogs || []), ...(mintLogs || []), ...(emissionLogs || [])]) seenLogs.set(log.transactionHash + "|" + parseInt(log.logIndex, 16), log);
         }
-        const logs = [...seenLogs.values()], blockNums = [...new Set(logs.map((x: any) => x.blockNumber))], blockTimes = new Map<string, string>();
-        await Promise.all(blockNums.map(async (hex: string) => {
-          try { const b = await rpcCallFallback([baseUrl, "https://base.api.onfinality.io/public", "https://base.nodely.dev", "https://mainnet.base.org"], "eth_getBlockByNumber", [hex, false]); if (b?.timestamp) blockTimes.set(hex, new Date(Number(BigInt(b.timestamp)) * 1000).toISOString()); } catch {}
-        }));
+        const logs = [...seenLogs.values()], blockNums = [...new Set(logs.map((x: any) => String(x.blockNumber).toLowerCase()))];
+        const blockTimes = blockTimeCache;
         for (const log of logs) {
           if (String(log.topics?.[0] || "").toLowerCase() === emissionTopic) {
             const rateRaw = BigInt(log.data || "0x0");
             addEvent({ asset_id: "vvv", mechanism_id: "vvv-staking-emissions", chain: "Base", event_type: "staking_change",
               tx_hash: log.transactionHash, event_index: parseInt(log.logIndex, 16), block_height: Number(BigInt(log.blockNumber)),
-              observed_at: blockTimes.get(log.blockNumber) || now, amount: formatUnitsExact(rateRaw, 18), unit: "VVV/s",
+              observed_at: blockTimes.get(String(log.blockNumber).toLowerCase()) || now, amount: formatUnitsExact(rateRaw, 18), unit: "VVV/s",
               source: "Base JSON-RPC · VVV EmissionRateUpdated event", source_url: "https://venice.ai/faqs/all", evidence_grade: "high",
               methodology: "Verified EmissionRateUpdated event from the documented VVV staking contract. The value is the new nominal VVV-per-second issuance rate; it is not realized minting, protocol revenue, or holder cashflow.",
               coverage: { network: "Base", staking_contract: staking, event_signature: emissionTopic, rate_unit: "VVV/s", history_start_block: 53000000 },
-              payload: { raw_emission_rate_per_second: log.data, block_hash: log.blockHash } });
+              payload: { raw_emission_rate_per_second: log.data, block_hash: log.blockHash, block_timestamp: blockTimes.get(String(log.blockNumber).toLowerCase()) || null, collected_at: now } });
             continue;
           }
           const from = "0x" + String(log.topics?.[1] || "").slice(-40), to = "0x" + String(log.topics?.[2] || "").slice(-40), raw = BigInt(log.data || "0x0");
@@ -326,13 +383,15 @@ Deno.serve(async (req: Request) => {
               : "Verified VVV ERC-20 Transfer event from the zero address. This is direct token issuance; it is not protocol revenue or a cash distribution to holders.",
             coverage: { network: "Base", token_contract: token, event_signature: transferTopic, history_start_block: 53000000,
               supply_effect: isBurn ? "zero_address_burn_sink_transfer" : "mint", zero_address: "0x0000000000000000000000000000000000000000" },
-            payload: { from, to, raw_amount: log.data, block_hash: log.blockHash } });
+            payload: { from, to, raw_amount: log.data, block_hash: log.blockHash, block_timestamp: blockTimes.get(String(log.blockNumber).toLowerCase()) || null, collected_at: now } });
         }
-        if (startBlock <= backfillEnd) await saveSyncState({ collector_key: "vvv-burns-backfill", asset_id: "vvv", last_block: backfillEnd,
+        if (backfillDue && startBlock <= backfillEnd) await saveSyncState({ collector_key: "vvv-burns-backfill", asset_id: "vvv", last_block: backfillEnd,
           cursor_value: null, updated_at: now, metadata: { start_block: 53000000, last_range_from: startBlock, last_range_to: backfillEnd,
-            latest_block_seen: latestBlock, backfill_complete: backfillEnd >= latestBlock } });
-        else if (!state) await saveSyncState({ collector_key: "vvv-burns-backfill", asset_id: "vvv", last_block: latestBlock,
-          cursor_value: null, updated_at: now, metadata: { start_block: 25000000, latest_block_seen: latestBlock, backfill_complete: true } });
+            last_backfill_at: now, latest_block_seen: latestBlock, backfill_complete: backfillEnd >= latestBlock } });
+        else if (state) await saveSyncState({ collector_key: "vvv-burns-backfill", asset_id: "vvv", last_block: state.last_block,
+          cursor_value: null, updated_at: now, metadata: { ...(state.metadata || {}), latest_block_seen: latestBlock } });
+        else await saveSyncState({ collector_key: "vvv-burns-backfill", asset_id: "vvv", last_block: 53000000,
+          cursor_value: null, updated_at: now, metadata: { start_block: 53000000, latest_block_seen: latestBlock, backfill_complete: false } });
         sources.push("Base VVV Transfer-to-zero event history");
       } catch (e) { warnings.push("VVV burn event history: " + String((e as Error).message || e)); }
     }
@@ -393,8 +452,8 @@ Deno.serve(async (req: Request) => {
     }
 
     const written = await dbWrite(rows);
-    const eventsWritten = await dbUpsertEvents([...eventMap.values()]);
-    return new Response(JSON.stringify({ ok: true, observations_written: written, events_written: eventsWritten,
+    const eventsWritten = (await dbUpsertEvents([...eventMap.values()])) + timestampRepairsWritten;
+    return new Response(JSON.stringify({ ok: true, observations_written: written, events_written: eventsWritten, timestamp_repairs_written: timestampRepairsWritten,
       events: [...eventMap.values()].map(x => ({ asset_id: x.asset_id, event_type: x.event_type, amount: x.amount, unit: x.unit, tx_hash: x.tx_hash })),
       observations: rows.map(x => ({ asset_id: x.asset_id, metric: x.metric, value: x.value, unit: x.unit, evidence_grade: x.evidence_grade })),
       sources, warnings, scheduled_interval_hours: 12, event_sync_interval_minutes: 5, generated_at: now }), { headers: { "Content-Type": "application/json" } });
