@@ -47,7 +47,7 @@ const fetchBlockTimes = async (blockNumbers: string[], urls: string[]) => {
   const blockTimes = new Map<string, string>();
   const unique = [...new Set(blockNumbers.map(x => String(x).toLowerCase()))];
   const chunks: string[][] = [];
-  for (let i = 0; i < unique.length; i += 250) chunks.push(unique.slice(i, i + 250));
+  for (let i = 0; i < Math.min(unique.length, 100); i += 100) chunks.push(unique.slice(i, i + 100));
   for (let i = 0; i < chunks.length; i += 4) {
     const results = await Promise.all(chunks.slice(i, i + 4).map(async chunk => {
       const requests = chunk.map((hex, index) => ({ jsonrpc: "2.0", id: index + 1, method: "eth_getBlockByNumber", params: [hex, false] }));
@@ -308,15 +308,17 @@ Deno.serve(async (req: Request) => {
 
 
     let timestampRepairsWritten = 0;
+    const blockTimeCache = new Map<string, string>();
     // Repair historical VVV event timestamps from Base block headers; safe to rerun because event upserts are idempotent.
     if (verified.has("vvv")) {
       try {
         const rpcUrls = ["https://rpc.nodeflare.app/base/public", "https://base.api.onfinality.io/public", "https://base.nodely.dev", "https://mainnet.base.org"];
-        const existing = await dbRead("atlas_token_economic_events?select=asset_id,mechanism_id,chain,event_type,tx_hash,event_index,block_height,observed_at,amount,unit,source,source_url,evidence_grade,methodology,coverage,payload&asset_id=eq.vvv&chain=eq.Base&limit=2000");
+        const existing = await dbRead("atlas_token_economic_events?select=asset_id,mechanism_id,chain,event_type,tx_hash,event_index,block_height,observed_at,amount,unit,source,source_url,evidence_grade,methodology,coverage,payload&asset_id=eq.vvv&chain=eq.Base&order=block_height.desc&limit=2000");
         const needsRepair = (existing || []).filter((row: any) => !row.payload?.block_timestamp);
         if (needsRepair.length) {
           const blockNumbers = needsRepair.map((row: any) => "0x" + Number(row.block_height).toString(16));
           const blockTimes = await fetchBlockTimes(blockNumbers, rpcUrls);
+          for (const [hex, time] of blockTimes) blockTimeCache.set(hex, time);
           const repaired = needsRepair.map((row: any) => {
             const hex = "0x" + Number(row.block_height).toString(16), blockTime = blockTimes.get(hex.toLowerCase());
             return blockTime ? { ...row, observed_at: blockTime, payload: { ...(row.payload || {}), block_timestamp: blockTime, collected_at: row.payload?.collected_at || now } } : null;
@@ -352,7 +354,7 @@ Deno.serve(async (req: Request) => {
           for (const log of [...(burnLogs || []), ...(mintLogs || []), ...(emissionLogs || [])]) seenLogs.set(log.transactionHash + "|" + parseInt(log.logIndex, 16), log);
         }
         const logs = [...seenLogs.values()], blockNums = [...new Set(logs.map((x: any) => String(x.blockNumber).toLowerCase()))];
-        const blockTimes = await fetchBlockTimes(blockNums, [baseUrl, "https://base.api.onfinality.io/public", "https://base.nodely.dev", "https://mainnet.base.org"]);
+        const blockTimes = blockTimeCache;
         for (const log of logs) {
           if (String(log.topics?.[0] || "").toLowerCase() === emissionTopic) {
             const rateRaw = BigInt(log.data || "0x0");
