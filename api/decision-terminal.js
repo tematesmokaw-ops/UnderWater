@@ -7,7 +7,7 @@ const FACTOR_WEIGHTS={market:18,adoption:18,economics:18,supply:12,security:12,d
 const DEFAULT_FRESHNESS_SECONDS={market:900,adoption:172800,economics:604800,supply:2592000,security:2592000,development:1209600,derivatives:900,macro:604800,catalysts:172800};
 function groupMetric(metric){
   const m=String(metric||"").toLowerCase();
-  if(/price|market_cap|volume|spread|depth|liquidity|order_book/.test(m)) return "market";
+  if(/price|return|change_24h|change_pct|market_cap|volume|spread|depth|liquidity|order_book/.test(m)) return "market";
   if(/active_wallet|active_address|transaction|user|holder|retention|cohort/.test(m)) return "adoption";
   if(/fee|revenue|tvl|protocol_volume|stablecoin|token_capture|buyback|staking_reward/.test(m)) return "economics";
   if(/commit|contributor|release|github|developer|integration|sdk/.test(m)) return "development";
