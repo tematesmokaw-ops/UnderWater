@@ -18,8 +18,38 @@ function groupMetric(metric){
   if(/news|sentiment|social|mentions|catalyst|headline|event_risk/.test(m)) return "catalysts";
   return null;
 }
+function buildMetricEvidence(observations,timestamp){
+ const byMetric=new Map();
+ for(const o of observations){
+  const metric=String(o.metric||"");
+  const t=Date.parse(o.observed_at||"");
+  const value=Number(o.value);
+  if(!metric||!Number.isFinite(t)||o.value===null||o.value===undefined||!Number.isFinite(value))continue;
+  if(!byMetric.has(metric))byMetric.set(metric,[]);
+  byMetric.get(metric).push({time:t,value,unit:o.unit||"",source:o.source||"unknown",quality_grade:o.quality_grade||"ungraded",stale_after_seconds:o.stale_after_seconds||null});
+ }
+ const nearestPrior=(history,targetMs,toleranceMs)=>{
+  const latest=history[0];
+  return history.slice(1).map(x=>({...x,distance:Math.abs((latest.time-x.time)-targetMs)})).filter(x=>x.distance<=toleranceMs).sort((a,b)=>a.distance-b.distance)[0]||null;
+ };
+ const pct=(latest,prior)=>prior&&prior.value!==0?Number(((latest.value/prior.value-1)*100).toFixed(2)):null;
+ const out=[];
+ for(const [metric,history] of byMetric){
+  history.sort((a,b)=>b.time-a.time);
+  const latest=history[0],p24=nearestPrior(history,86400000,8*3600000),p7=nearestPrior(history,7*86400000,36*3600000),p30=nearestPrior(history,30*86400000,3*86400000);
+  out.push({factor:groupMetric(metric),metric,value:latest.value,unit:latest.unit,source:latest.source,quality_grade:latest.quality_grade,
+   observed_at:new Date(latest.time).toISOString(),age_hours:Number(((timestamp-latest.time)/3600000).toFixed(1)),
+   change_24h_pct:pct(latest,p24),comparison_24h_at:p24?new Date(p24.time).toISOString():null,
+   change_7d_pct:pct(latest,p7),comparison_7d_at:p7?new Date(p7.time).toISOString():null,
+   change_30d_pct:pct(latest,p30),comparison_30d_at:p30?new Date(p30.time).toISOString():null});
+ }
+ return out.filter(x=>x.factor).sort((a,b)=>(a.factor||"").localeCompare(b.factor||"")||a.metric.localeCompare(b.metric));
+}
 function decide(asset, observations, timestamp){
   const reasons=[], groups=new Set(), sources=new Set(), latestByFactor={};
+  const metricEvidence=buildMetricEvidence(observations,timestamp);
+  const metricByName=new Map(metricEvidence.map(x=>[x.metric,x]));
+  const driverSignals=[];
   const identityBlocked=asset.identity_gate===true || asset.identity_status==="blocked";
   for(const o of observations){
     const t=Date.parse(o.observed_at||"");
@@ -57,11 +87,25 @@ function decide(asset, observations, timestamp){
     action=asset.identity_status==="verified"?"ELIGIBLE FOR PAPER REVIEW":"RESEARCH ONLY · VERIFY IDENTITY";
     reasons.push("Evidence coverage passed the minimum research gate; this is not a return forecast or a live trade instruction.");
   }
+  const feeTrend=metricByName.get("protocol_fees_7d_usd");
+  const revenueTrend=metricByName.get("protocol_revenue_7d_usd");
+  const price24=metricByName.get("spot_change_24h_pct");
+  const tvlTrend=metricByName.get("protocol_tvl_usd");
+  if(feeTrend?.change_7d_pct!==null&&feeTrend?.change_7d_pct>=15&&price24&&price24.value<=0){
+    driverSignals.push({type:"fees_price_divergence",severity:"watch",metric:"protocol_fees_7d_usd",change_pct:feeTrend.change_7d_pct,message:"Rolling 7-day protocol fees are up "+feeTrend.change_7d_pct.toFixed(1)+"% versus the snapshot from roughly 7 days earlier while the token's observed 24h price change is flat or negative. Research lead, not a buy signal."});
+  }
+  if(revenueTrend?.change_7d_pct!==null&&revenueTrend?.change_7d_pct>=15&&price24&&price24.value<=0){
+    driverSignals.push({type:"revenue_price_divergence",severity:"watch",metric:"protocol_revenue_7d_usd",change_pct:revenueTrend.change_7d_pct,message:"Rolling 7-day protocol revenue is up "+revenueTrend.change_7d_pct.toFixed(1)+"% versus the snapshot from roughly 7 days earlier while the token's observed 24h price change is flat or negative. Verify value capture."});
+  }
+  if(tvlTrend?.change_7d_pct!==null&&tvlTrend?.change_7d_pct<=-15){
+    driverSignals.push({type:"tvl_contraction",severity:"warning",metric:"protocol_tvl_usd",change_pct:tvlTrend.change_7d_pct,message:"Protocol TVL is down "+Math.abs(tvlTrend.change_7d_pct).toFixed(1)+"% versus the snapshot from roughly 7 days earlier. Check whether this reflects withdrawals, asset-price beta or methodology changes."});
+  }
+  if(price24&&Number.isFinite(price24.value))reasons.push("Observed single-venue 24h spot change: "+price24.value.toFixed(2)+"%. This is price context, not a causal explanation.");
   return {
     asset_id:asset.asset_id,symbol:asset.symbol,name:asset.name,tier:asset.research_tier,
     status,action,confidence:Number((coveragePct/100).toFixed(2)),evidence_coverage_pct:coveragePct,
     factor_weights:FACTOR_WEIGHTS,fresh_factors:freshFactors,stale_factors:staleFactors,
-    evidence_categories:[...groups],source_count:sources.size,
+    evidence_categories:[...groups],factor_evidence:metricEvidence,driver_signals:driverSignals,source_count:sources.size,
     latest_observation_at:newest?new Date(newest).toISOString():null,
     evidence_age_hours:ageHours===null?null:Number(ageHours.toFixed(1)),reasons,
     score_type:"EVIDENCE_COVERAGE_NOT_RETURN_PROBABILITY",
@@ -104,24 +148,30 @@ module.exports=async function handler(req,res){
     assetsUrl.searchParams.set("select","asset_id,symbol,name,research_tier,identity_status,identity_gate,enabled");
     assetsUrl.searchParams.set("enabled","eq.true");
     assetsUrl.searchParams.set("order","research_tier.asc,symbol.asc");
+    const newsUrl=new URL(base+"/rest/v1/atlas_news_events");
+    newsUrl.searchParams.set("select","asset_id,source,title,url,published_at,category,sentiment,relevance_score,evidence");
+    newsUrl.searchParams.set("published_at","gte."+new Date(now()-7*86400000).toISOString());
+    newsUrl.searchParams.set("order","published_at.desc");
+    newsUrl.searchParams.set("limit","200");
     const obsUrl=new URL(base+"/rest/v1/atlas_observations");
     obsUrl.searchParams.set("select","asset_id,source,metric,observed_at,value,unit,quality_grade,stale_after_seconds");
     obsUrl.searchParams.set("observed_at","gte."+new Date(now()-30*86400000).toISOString());
     obsUrl.searchParams.set("order","observed_at.desc");
     obsUrl.searchParams.set("limit","2000");
     // Two bounded, batched reads; no per-token RPC calls.
-    const [ar,or,tr]=await Promise.all([
+    const [ar,or,nr,tr]=await Promise.all([
       fetch(assetsUrl,{headers,signal:timeout()}),
       fetch(obsUrl,{headers,signal:timeout()}),
+      fetch(newsUrl,{headers,signal:timeout()}),
       fetch("https://api.crypto.com/exchange/v1/public/get-tickers",{headers:{Accept:"application/json"},signal:timeout()}).catch(()=>null)
     ]);
-    if(ar.status===429||or.status===429){
-      const retry=ar.status===429?ar.headers.get("retry-after"):or.headers.get("retry-after");
+    if(ar.status===429||or.status===429||nr.status===429){
+      const retry=ar.status===429?ar.headers.get("retry-after"):or.status===429?or.headers.get("retry-after"):nr.headers.get("retry-after");
       if(retry)res.setHeader("Retry-After",retry);
       return send(res,429,{error:"Database rate limit reached; wait before retrying.",decisions:[]});
     }
-    if(!ar.ok||!or.ok) return send(res,502,{error:"Research read failed",upstream_statuses:[ar.status,or.status],decisions:[]});
-    const [assets,observations]=await Promise.all([ar.json(),or.json()]);
+    if(!ar.ok||!or.ok||!nr.ok) return send(res,502,{error:"Research read failed",upstream_statuses:[ar.status,or.status,nr.status],decisions:[]});
+    const [assets,observations,news]=await Promise.all([ar.json(),or.json(),nr.json()]);
     let liveMarket;
     if(!tr||!tr.ok) liveMarket={observations:[],unavailable:assets.map(a=>a.symbol),source:"Crypto.com",error:"Public ticker feed unavailable"};
     else {
@@ -132,10 +182,12 @@ module.exports=async function handler(req,res){
     }
     const byAsset=new Map();
     for(const o of [...observations,...liveMarket.observations]){if(!o.asset_id)continue;if(!byAsset.has(o.asset_id))byAsset.set(o.asset_id,[]);byAsset.get(o.asset_id).push(o);}
+    const newsByAsset=new Map();
+    for(const item of news){if(!item.asset_id)continue;if(!newsByAsset.has(item.asset_id))newsByAsset.set(item.asset_id,[]);newsByAsset.get(item.asset_id).push({source:item.source,title:item.title,url:item.url,published_at:item.published_at,category:item.category,sentiment:item.sentiment,relevance_score:item.relevance_score,classification:"headline match only; verify source and causality"});}
     const ts=now();
-    const decisions=assets.map(a=>decide(a,byAsset.get(a.asset_id)||[],ts));
+    const decisions=assets.map(a=>{const d=decide(a,byAsset.get(a.asset_id)||[],ts);d.headline_leads=(newsByAsset.get(a.asset_id)||[]).slice(0,5);if(d.headline_leads.length)d.reasons.push("Headline matches found: "+d.headline_leads.length+". They are leads, not proof of cause.");return d;});
     const counts=decisions.reduce((a,d)=>(a[d.status]=(a[d.status]||0)+1,a),{});
-    return send(res,200,{configured:true,generated_at:new Date(ts).toISOString(),mode:"LIVE_PUBLIC_DATA_PAPER_ONLY",asset_count:assets.length,observation_count:observations.length,live_market_observation_count:liveMarket.observations.length,live_market_assets_count:assets.length-liveMarket.unavailable.length,market_provider:liveMarket,counts,decisions,
+    return send(res,200,{configured:true,generated_at:new Date(ts).toISOString(),mode:"LIVE_PUBLIC_DATA_PAPER_ONLY",asset_count:assets.length,observation_count:observations.length,news_count:news.length,live_market_observation_count:liveMarket.observations.length,live_market_assets_count:assets.length-liveMarket.unavailable.length,market_provider:liveMarket,counts,decisions,
       governance:{live_execution_enabled:false,signing_enabled:false,order_submission_enabled:false,reason:"Live execution is disabled. This terminal produces research decisions only."}});
   }catch(e){return send(res,502,{error:"Decision pipeline unavailable",detail:String(e.message||e),decisions:[]});}
 };
