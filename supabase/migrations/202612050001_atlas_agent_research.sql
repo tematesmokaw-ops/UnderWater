@@ -55,3 +55,42 @@ create table if not exists public.atlas_agent_runs (
 );
 create index if not exists atlas_agent_runs_time_idx on public.atlas_agent_runs(started_at desc);
 alter table public.atlas_agent_runs enable row level security;
+
+-- Keep the agent endpoint non-public: only service_role can validate the Vault secret.
+create or replace function public.atlas_validate_agent_secret(candidate text)
+returns boolean language sql security definer set search_path = pg_catalog
+as $$
+  select coalesce(candidate is not null and candidate = (
+    select decrypted_secret from vault.decrypted_secrets
+    where name = 'atlas_agent_secret' limit 1
+  ), false);
+$$;
+revoke all on function public.atlas_validate_agent_secret(text) from public, anon, authenticated;
+grant execute on function public.atlas_validate_agent_secret(text) to service_role;
+
+grant select on public.atlas_decision_briefs, public.atlas_news_events, public.atlas_agent_runs, public.atlas_alerts to anon;
+drop policy if exists "public_read_atlas_decision_briefs" on public.atlas_decision_briefs;
+create policy "public_read_atlas_decision_briefs" on public.atlas_decision_briefs for select to anon using (true);
+drop policy if exists "public_read_atlas_news_events" on public.atlas_news_events;
+create policy "public_read_atlas_news_events" on public.atlas_news_events for select to anon using (true);
+drop policy if exists "public_read_atlas_agent_runs" on public.atlas_agent_runs;
+create policy "public_read_atlas_agent_runs" on public.atlas_agent_runs for select to anon using (true);
+drop policy if exists "public_read_atlas_alerts" on public.atlas_alerts;
+create policy "public_read_atlas_alerts" on public.atlas_alerts for select to anon using (true);
+
+create extension if not exists pg_net with schema extensions;
+select cron.schedule(
+  'atlas-agent-loop-5m',
+  '*/5 * * * *',
+  $job$
+    select net.http_post(
+      url := 'https://vkxubwabajzclshugdfn.supabase.co/functions/v1/atlas-agent-loop',
+      headers := jsonb_build_object(
+        'Content-Type','application/json',
+        'x-atlas-secret',(select decrypted_secret from vault.decrypted_secrets where name='atlas_agent_secret' limit 1)
+      ),
+      body := jsonb_build_object('trigger','supabase-cron','requested_at',now()),
+      timeout_milliseconds := 10000
+    );
+  $job$
+);
