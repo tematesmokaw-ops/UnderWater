@@ -52,7 +52,7 @@ This is one exchange, not consolidated market-wide derivatives coverage. Pair-sy
 
 Quick Lookup accepts a token contract/mint or wallet address. It uses public explorer/RPC endpoints where available, including Blockscout for supported EVM networks and public Solana RPC for Solana. Public endpoints can rate-limit and do not guarantee complete transaction history.
 
-Security screening and source verification are informational checks, not a substitute for an independent audit. A wallet lookup is on-demand analysis, not a persistent watchlist or a complete network-wide holder census. No private key, seed phrase, wallet signature or authenticated exchange account is required or accepted.
+Security screening and source verification are informational checks, not a substitute for an independent audit. A wallet lookup is on-demand analysis, not a persistent watchlist or a complete network-wide holder census. Distinct addresses in a bounded transfer sample are not unique people, active-user cohorts or retention. Explorer-labelled exchange transfers are not complete centralized-exchange flows or market-wide netflows. Holder counts are address counts, not customer or user counts. No private key, seed phrase, wallet signature or authenticated exchange account is required or accepted.
 
 ## Identity governance
 
