@@ -117,12 +117,28 @@ module.exports=async function handler(req,res){
   const evm=/^0x[a-fA-F0-9]{40}$/.test(q),sol=/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(q);
   if(!evm&&!sol)return send(res,400,{error:"Address format not recognised. Supports EVM 0x addresses and Solana base58 addresses."});
   try{
-    if(type==="wallet"||(type==="auto"&&sol)){
+    if(type==="auto"){
+      if(sol){
+        const tokenResult=await tokenLookup(q);
+        if(tokenResult.found)return send(res,200,{ok:true,...tokenResult,analyzed_at:new Date().toISOString(),safety:"Read-only public data. No wallet connection, signing or order submission."});
+        const wallet=await walletSol(q);
+        return send(res,200,{ok:true,kind:"wallet",...wallet,analyzed_at:new Date().toISOString(),safety:"Read-only public-chain lookup. No wallet connection or signing."});
+      }
+      const selected=CHAINS[chainName]||CHAINS.ethereum;
+      const metadata=await safe(selected.host+"/api/v2/addresses/"+q);
+      if(metadata&&!metadata.__error&&metadata.is_contract===false){
+        const wallet=await walletEvm(q,selected);
+        return send(res,200,{ok:true,kind:"wallet",...wallet,analyzed_at:new Date().toISOString(),safety:"Read-only public-chain lookup. No wallet connection or signing."});
+      }
+      const tokenResult=await tokenLookup(q);
+      if(!tokenResult.found)return send(res,404,{ok:false,...tokenResult,error:"No token market pair found. If this is a wallet, choose Wallet mode; if it is an unlisted contract, verify its chain and market sources."});
+      return send(res,200,{ok:true,...tokenResult,analyzed_at:new Date().toISOString(),safety:"Read-only public data. No wallet connection, signing or order submission."});
+    }
+    if(type==="wallet"){
       const result=sol?await walletSol(q):await walletEvm(q,CHAINS[chainName]||CHAINS.ethereum);
       return send(res,200,{ok:true,kind:"wallet",...result,analyzed_at:new Date().toISOString(),safety:"Read-only public-chain lookup. No wallet connection or signing."});
     }
-    if(type==="token"||type==="auto"){
-      if(!evm&&!sol)return send(res,400,{error:"Token lookup requires an EVM contract or Solana mint address."});
+    if(type==="token"){
       const result=await tokenLookup(q);
       if(!result.found)return send(res,404,{ok:false,...result});
       return send(res,200,{ok:true,...result,analyzed_at:new Date().toISOString(),safety:"Read-only public data. No wallet connection, signing or order submission."});
