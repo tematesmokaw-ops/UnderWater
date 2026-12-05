@@ -269,8 +269,8 @@ Deno.serve(async (req: Request) => {
         const zeroTopic = "0x0000000000000000000000000000000000000000000000000000000000000000";
         const latestBlock = Number(BigInt(await rpcCallFallback([baseUrl, "https://base.api.onfinality.io/public", "https://base.nodely.dev", "https://mainnet.base.org"], "eth_blockNumber", [])));
         const state = await readSyncState("vvv-burns-backfill");
-        const startBlock = state?.last_block !== null && state?.last_block !== undefined ? Number(state.last_block) + 1 : 25000000;
-        const backfillEnd = Math.min(latestBlock, startBlock + 4999), liveStart = Math.max(25000000, latestBlock - 3999);
+        const startBlock = state?.last_block !== null && state?.last_block !== undefined ? Number(state.last_block) + 1 : 53000000;
+        const backfillEnd = Math.min(latestBlock, startBlock + 9999), liveStart = Math.max(53000000, latestBlock - 3999);
         const ranges = startBlock <= backfillEnd ? [[startBlock, backfillEnd], [liveStart, latestBlock]] : [[liveStart, latestBlock]];
         const seenLogs = new Map<string, any>();
         for (const [from, to] of ranges) {
@@ -298,12 +298,12 @@ Deno.serve(async (req: Request) => {
             methodology: isBurn
               ? "Verified VVV ERC-20 Transfer event with recipient equal to the zero address. Venice documents these zero-address transfers as burns; they are burn-sink transfers, not holder cashflow. The token contract totalSupply counter is not decremented by the transfer, so track zero-address balance separately from issued supply."
               : "Verified VVV ERC-20 Transfer event from the zero address. This is direct token issuance; it is not protocol revenue or a cash distribution to holders.",
-            coverage: { network: "Base", token_contract: token, event_signature: transferTopic,
+            coverage: { network: "Base", token_contract: token, event_signature: transferTopic, history_start_block: 53000000,
               supply_effect: isBurn ? "zero_address_burn_sink_transfer" : "mint", zero_address: "0x0000000000000000000000000000000000000000" },
             payload: { from, to, raw_amount: log.data, block_hash: log.blockHash } });
         }
         if (startBlock <= backfillEnd) await saveSyncState({ collector_key: "vvv-burns-backfill", asset_id: "vvv", last_block: backfillEnd,
-          cursor_value: null, updated_at: now, metadata: { start_block: 25000000, last_range_from: startBlock, last_range_to: backfillEnd,
+          cursor_value: null, updated_at: now, metadata: { start_block: 53000000, last_range_from: startBlock, last_range_to: backfillEnd,
             latest_block_seen: latestBlock, backfill_complete: backfillEnd >= latestBlock } });
         else if (!state) await saveSyncState({ collector_key: "vvv-burns-backfill", asset_id: "vvv", last_block: latestBlock,
           cursor_value: null, updated_at: now, metadata: { start_block: 25000000, latest_block_seen: latestBlock, backfill_complete: true } });
