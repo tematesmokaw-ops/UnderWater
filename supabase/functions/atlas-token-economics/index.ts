@@ -192,10 +192,10 @@ Deno.serve(async (req: Request) => {
       try {
         const token = "0xacfe6019ed1a7dc6f7b508c02d1b04ec88cc21bf";
         const staking = "0x321b7ff75154472b18edb199033ff4d116f340ff";
-        const rpc = async (data: string) => {
+        const rpc = async (data: string, contract: string = token) => {
           const r = await fetch("https://mainnet.base.org", {
             method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" },
-            body: JSON.stringify({ jsonrpc: "2.0", id: 3, method: "eth_call", params: [{ to: token, data }, "latest"] }),
+            body: JSON.stringify({ jsonrpc: "2.0", id: 3, method: "eth_call", params: [{ to: contract, data }, "latest"] }),
             signal: timeout()
           });
           if (!r.ok) throw new Error("Base JSON-RPC HTTP " + r.status);
@@ -204,16 +204,19 @@ Deno.serve(async (req: Request) => {
           return body.result as string;
         };
         const zeroAddress = "0x0000000000000000000000000000000000000000";
-        const [decimalsHex, supplyHex, balanceHex, zeroBurnBalanceHex] = await Promise.all([
+        const [decimalsHex, supplyHex, balanceHex, zeroBurnBalanceHex, emissionRateHex] = await Promise.all([
           rpc("0x313ce567"), rpc("0x18160ddd"),
           rpc("0x70a08231" + staking.slice(2).padStart(64, "0")),
-          rpc("0x70a08231" + zeroAddress.slice(2).padStart(64, "0"))
+          rpc("0x70a08231" + zeroAddress.slice(2).padStart(64, "0")),
+          rpc("0xa80152d6", staking)
         ]);
         const decimals = Number(BigInt(decimalsHex));
         if (!Number.isInteger(decimals) || decimals < 0 || decimals > 36) throw new Error("Unexpected VVV decimals");
         const supply = Number(BigInt(supplyHex)) / Math.pow(10, decimals);
         const stakedBalance = Number(BigInt(balanceHex)) / Math.pow(10, decimals);
         const zeroBurnSinkBalance = Number(BigInt(zeroBurnBalanceHex)) / Math.pow(10, decimals);
+        const emissionRatePerSecond = Number(BigInt(emissionRateHex)) / Math.pow(10, 18);
+        const annualizedEmissionRate = emissionRatePerSecond * 31536000;
         add(metricRow("vvv-platform-buy-burn", "vvv", "vvv_total_supply_onchain", supply, "VVV",
           "Base JSON-RPC · VVV ERC-20", "https://mainnet.base.org", "https://venice.ai/faqs/all",
           "Exact ERC-20 totalSupply() read from the verified VVV contract. This is issued supply, not circulating supply. Transfers to the zero address are retained in totalSupply, so the zero-address balance must be tracked separately as the burn-sink balance.",
@@ -226,6 +229,16 @@ Deno.serve(async (req: Request) => {
           { raw_amount: zeroBurnBalanceHex });
         zeroBurnRow.evidence_grade = "high";
         add(zeroBurnRow);
+        add(metricRow("vvv-staking-emissions", "vvv", "vvv_emission_rate_per_second_onchain", emissionRatePerSecond, "VVV/s",
+          "Base JSON-RPC · staking contract emissionRatePerSecond()", "https://basescan.org/address/" + staking, "https://venice.ai/faqs/all",
+          "Exact current emissionRatePerSecond() read from the documented VVV staking contract. This is an issuance rate, not realized minting, not protocol revenue, and not a cash distribution to holders.",
+          "onchain_metric", now, null, { network: "Base", staking_contract: staking, function_selector: "0xa80152d6", decimals: 18 },
+          { raw_emission_rate_per_second: emissionRateHex }));
+        add(metricRow("vvv-staking-emissions", "vvv", "vvv_annualized_emission_rate_onchain", annualizedEmissionRate, "VVV/year",
+          "Base JSON-RPC · staking contract emissionRatePerSecond()", "https://basescan.org/address/" + staking, "https://venice.ai/faqs/all",
+          "Annualized current emission rate = emissionRatePerSecond() × 31,536,000 seconds. It is a forward rate snapshot, not actual issuance over the year; actual minted VVV must be measured from Transfer events from the zero address.",
+          "onchain_metric", now, null, { network: "Base", staking_contract: staking, function_selector: "0xa80152d6", seconds_per_year: 31536000 },
+          { raw_emission_rate_per_second: emissionRateHex }));
         add(metricRow("vvv-staking-emissions", "vvv", "vvv_staking_contract_balance_onchain", stakedBalance, "VVV",
           "Base JSON-RPC · VVV ERC-20", "https://mainnet.base.org", "https://venice.ai/faqs/all",
           "Exact balanceOf() read for the staking contract address identified by Venice. Contract-held balance is a staking-custody proxy, not a unique-staker count and may include other contract-held balances or reward inventory.",
