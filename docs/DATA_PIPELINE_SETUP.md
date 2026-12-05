@@ -1,73 +1,88 @@
-# ATLAS deployment and data-connector setup
+# ATLAS deployment and data connectors
 
-## GitHub → Vercel automatic deployments
+## Deployment
 
-The Vercel project is on a Hobby team and the source repository is owned by a GitHub organization. Vercel's direct Git integration does not support connecting Hobby projects to organization-owned repositories. This repository therefore uses GitHub Actions + the Vercel CLI.
+- Vercel project: `atlas-meta-scout`, deployed through GitHub Actions + Vercel CLI because this Vercel Hobby project is not directly linked to the organization-owned GitHub repository.
+- The deployment workflow stages a production-target build, runs smoke tests against the staged URL, and only then promotes the tested deployment to the production alias.
+- Required GitHub Actions secret: `VERCEL_TOKEN`. Never commit or paste the token.
+- Vercel production environment contains the Supabase URL, the server-only service-role secret (`SB_SECRET`), and `CRON_SECRET`. Do not expose these values to browser code or chat. The server accepts `SUPABASE_SERVICE_ROLE_KEY` or the existing `SB_SECRET` alias.
+- The Vercel Cron route `/api/cron` is scheduled daily at 06:15 UTC. It is separate from the five-minute Supabase research loop.
 
-In GitHub → Settings → Secrets and variables → Actions:
+## Always-on research loop
 
-1. Add repository secret `VERCEL_TOKEN` from Vercel Account Settings → Tokens. Use the least-privileged token scope available.
+The Supabase Edge Function `atlas-agent-loop` is invoked by pg_cron every five minutes. The pg_net request timeout is 30 seconds. The loop is read-only and writes observations, briefs, news leads and run telemetry to Supabase.
 
-2. Push to `main` or run the workflow manually. It uses Vercel CLI 68.6.0, verified in the latest production build.
+Each successful run currently:
+- assesses 27 registered assets;
+- stores spot market observations from Crypto.com public market data;
+- generates one deterministic decision brief per registered asset;
+- ingests CoinDesk and Decrypt RSS headlines using keyword matching. Headlines are leads only and are never treated as proof of causation.
 
-The non-secret organization/project IDs are pinned in `.vercel/project.json` and the workflow. Do not commit the Vercel token.
+The news feeds are fetched concurrently to reduce timeout risk. Partial source failures are logged in `atlas_agent_runs`; a successful market-data write does not imply every news provider succeeded.
 
-## Crypto.com public market data and paper trading
+## Fundamentals and derivatives collectors
 
-- The browser opens one public market-data WebSocket at `wss://stream.crypto.com/exchange/v1/market` and subscribes to ticker channels for BTC, ETH, CRO, SOL, XRP, ADA, DOGE and LINK quoted in USDT.
-- No API key is required. This channel does not access account balances, orders, deposits, withdrawals or wallets.
-- The connection is active only while the Live Data or Paper Trading tab is open; it closes when leaving those tabs. The client handles Crypto.com heartbeat messages and waits one second before subscribing as the exchange recommends.
-- A REST all-tickers request from Vercel timed out in testing, so it was removed in favor of the exchange WebSocket. The browser WebSocket is the primary live-feed path; it still needs confirmation in the user browser/network.
-- Paper trading is a local-browser simulation with 10,000 USDT virtual starting cash, 0.10% assumed fee and 0.05% adverse slippage. These are explicit simulation assumptions, not Crypto.com fee estimates. Positions and journal stay in localStorage on that browser only.
-- No authenticated Crypto.com API keys are configured. No live trading, wallet signing, transfers or withdrawals are implemented or permitted.
+These are separate six-hour collectors inside the five-minute loop. A freshness gate prevents repeated upstream requests between collection windows.
 
-## Supabase setup
+### DeFiLlama project economics
 
-1. Create/connect a Supabase project and run `supabase/migrations/202612040001_atlas_observations.sql` in the SQL Editor.
-2. In Vercel Project → Settings → Environment Variables, add these to **Production**:
-   - `SUPABASE_URL`: project URL
-   - `SUPABASE_SERVICE_ROLE_KEY`: service-role secret (never expose to browser)
-   - `SEC_USER_AGENT`: descriptive ATLAS application name and a monitored contact email, per SEC automated-access guidance
-3. `CRON_SECRET` is already configured as a sensitive Vercel production environment variable.
-4. Redeploy production after setting variables. The weekly Sunday 06:15 UTC cron will then collect data.
+Curated project mappings currently cover:
+- LINK → Chainlink
+- NEAR → NEAR Protocol
+- RENDER → Render Network BME (current Solana RENDER model, not legacy Ethereum RNDR)
+- VVV → Venice
 
-Supabase Free currently includes 500 MB database per project, 5 GB egress, and can pause projects after a week of low activity. The 90-day retention policy limits stored history, but does not prevent inactivity pausing or egress limits. An additional daily database-only heartbeat is scheduled to reduce idle-pause risk without making upstream API calls; it cannot guarantee that Supabase will keep the project active. The collector refuses to run until Supabase URL and service-role key exist. The public read endpoint exposes only market observation rows. The service-role key is server-only. Browser users must never receive it.
+Metrics: protocol TVL; fees, revenue and holder revenue over 24h, 7d and 30d. Data is project-level, not proof that all reported economics accrue to the token. Venice on-chain buy-and-burn metrics exclude off-chain subscription/API/DIEM revenue. NEAR's aggregate metrics include multiple product surfaces. Render's mapping follows the current BME model.
 
-## Data sources and weekly request budget
+A reconciliation check downgrades inconsistent 24h revenue/holder-revenue observations when reported revenue exceeds fees or holder revenue exceeds revenue. The Decision Terminal must prefer usable-quality observations when metrics share a timestamp.
 
-| Source | Data | Authentication | Scheduled request budget |
-|---|---|---:|---:|
-| FRED public graph CSV | US high-yield and broad corporate option-adjusted spreads | No API key for graph CSV downloads | 2 |
-| DefiLlama free API | Total stablecoin supply history and chain distribution | No API key | 2 |
-| Akash Console API | Public provider inventory, GPU capacity and active/available capacity | No API key | 1 |
-| United Compute | Aggregated GPU offers, per-GPU hourly pricing, offer freshness and provider breadth | No API key; CC BY 4.0 attribution | 1 |
-| SEC EDGAR Company Facts | Reported CapEx, R&D and revenue for Microsoft, Alphabet, Amazon and Meta | No API key; descriptive User-Agent required | Up to 4 |
-| Vast.ai direct API | GPU offers and hourly spot pricing | API key required | Not integrated |
+### Binance USDⓈ-M public derivatives data
 
-At most 10 upstream requests per weekly run (plus database writes). Crypto.com public tickers use one browser WebSocket session while the Live Data or Paper Trading tab is open; no periodic REST polling is used. FRED's formal JSON API requires a key; this initial connector uses the unkeyed graph CSV download route, which is a download interface rather than a versioned API contract. It may change, so monitor failures. No browser polling. The UI reads stored data only when its Live Data tab is opened or refreshed.
+The collector validates symbols against Binance `exchangeInfo` and only uses active USDT perpetual pairs. It records:
+- last funding rate and an 8h-normalized rate;
+- the contract funding interval (Binance default 8h unless `fundingInfo` reports an override);
+- 1h aggregate open interest in contracts and USD;
+- rolling 24h perpetual quote volume;
+- mark price and next funding time.
 
-Important data limitations:
-- Akash's active/total GPU units are a decentralized-network capacity proxy, not global AI compute utilization.
-- United Compute aggregates provider offers; prices are asking prices and availability can be stale. Preserve freshness, provider count and CC BY 4.0 attribution; it is not realized workload utilization.
-- Vast.ai's direct API requires an account API key; direct integration is not enabled.
-- SEC XBRL values are reported filing facts. Cash-flow values may be year-to-date or annual; compare matching periods and tags before calculating growth.
-- FRED spread series are macro credit indicators, not direct measures of software budgets.
-- Stablecoin circulating supply and chain distribution are not the same as exchange net flows or spot-market buying pressure.
+This is one exchange, not consolidated market-wide derivatives coverage. Pair-symbol matching is not canonical token-contract verification. In the first successful pass, 14 of 15 Tier 1–2 symbols were available; CRO had no matching USDT perpetual and is reported unavailable rather than guessed. The 8h normalization is a linear prorating approximation and must be read with the source interval.
+
+## Quick Lookup and wallet research
+
+Quick Lookup accepts a token contract/mint or wallet address. It uses public explorer/RPC endpoints where available, including Blockscout for supported EVM networks and public Solana RPC for Solana. Public endpoints can rate-limit and do not guarantee complete transaction history.
+
+Security screening and source verification are informational checks, not a substitute for an independent audit. A wallet lookup is on-demand analysis, not a persistent watchlist or a complete network-wide holder census. No private key, seed phrase, wallet signature or authenticated exchange account is required or accepted.
+
+## Identity governance
+
+The following canonical asset identities have been checked against project documentation:
+- LINK — Ethereum Mainnet ERC-20
+- NEAR — native NEAR asset
+- TAO — native Bittensor asset
+- RENDER — current Solana SPL mint
+- VVV — Base ERC-20
+- ONDO — Ethereum Mainnet ERC-20
+
+SAHARA is hard-stopped because available contract references conflict and the official contract has not been independently confirmed. AGT, AUT and KERNEL also remain hard-stopped pending identity resolution. VIRTUAL remains unverified until its canonical project source is confirmed in the registry.
+
+## Decision logic and limitations
+
+The Decision Terminal API exposes metric-level values, freshness, source, quality, historical comparisons and rule-based research flags. It can identify:
+- 7d protocol-fee/revenue acceleration while price is flat or negative;
+- 7d TVL contraction;
+- subdued normalized funding combined with spot-volume growth exceeding perpetual-volume growth;
+- low funding plus open-interest contraction;
+- open interest rising while spot price falls.
+
+These are research flags, not trade recommendations. Historical 7d/30d comparisons require sufficient retained snapshots; until then the UI reports that the comparison is building. Headline matches are not causal attribution. Exchange flows, large-holder labels, wallet retention, unlock schedules and emissions are not yet comprehensively ingested across all assets; missing values must remain visibly missing.
+
+## Safety boundary
+
+ATLAS is a read-only research and paper-analysis system. Live execution, wallet signing, order submission, deposits and withdrawals remain disabled. No private keys are stored or exposed. A future execution system would require a separately reviewed signer boundary, allowlists, transaction-by-transaction approval, notional limits, a kill switch and immutable audit logs.
 
 ## Retention and spend controls
 
-- Database table: `public.atlas_observations`.
-- Cleanup: daily deletion of observations older than 90 days using Supabase `pg_cron`.
-- A tiny daily database-only heartbeat is also scheduled; it makes no upstream API calls and is intended to reduce Free-tier inactivity pauses, but Supabase does not guarantee that any specific job prevents pausing.
-- Unique key prevents duplicate source/metric/timestamp rows.
-- RLS is enabled; access is revoked from anon/authenticated roles and the service role is used only server-side.
-- No per-minute or per-page API polling; one weekly collection.
-- Supabase Free has project/database and egress quotas; monitor project usage. 90-day retention limits historical storage, but not monthly egress or API quotas.
-
-## Wallet and execution separation
-
-No wallet is connected by this deployment. Keep two independent custody domains:
-- Operations wallet: fund only explicitly budgeted API/service subscriptions; no trading permissions.
-- Trading wallet: isolated signing boundary, no API subscription spending, no LLM-visible private keys, and no autonomous unrestricted order signing.
-
-Live execution must remain disabled until a separately reviewed signer, allowlisted contracts/venues, per-order and daily limits, kill switch, audit log, and transaction-by-transaction approval process are in place.
+- Primary observation table: `public.atlas_observations`.
+- Supabase retention policy: 90 days.
+- Public API quotas and project egress limits still apply. The freshness gates reduce unnecessary calls but do not guarantee provider availability.
+- Preserve source, timestamp, unit, methodology, quality and coverage metadata. Never impute missing data or interpret social attention, listing prices or a single exchange's flows as confirmed demand.
