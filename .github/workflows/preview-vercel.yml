@@ -92,7 +92,8 @@ jobs:
           const server=createServer(async(req,res)=>{
             if(req.url?.startsWith('/api/decision-brief')){res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify(fixture));return;}
             if(req.url?.startsWith('/api/lookup')){let raw='';for await(const chunk of req)raw+=chunk;const body=JSON.parse(raw||'{}');res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify(body.type==='wallet'?walletFixture:lookupFixture));return;}
-            const name=(req.url||'/').split('?')[0]==='/'?'index.html':(req.url||'').split('?')[0].slice(1);
+            const route=(req.url||'/').split('?')[0];
+          const name=route==='/'?'index.html':route==='/decisions'?'decisions.html':route==='/decision'?'decision.html':route==='/lookup'?'lookup.html':route.slice(1);
             if(!['index.html','decisions.html','decision.html','lookup.html'].includes(name)){res.writeHead(404);res.end('Not found');return;}
             res.writeHead(200,{'content-type':'text/html; charset=utf-8'});res.end(await readFile(name));
           });
