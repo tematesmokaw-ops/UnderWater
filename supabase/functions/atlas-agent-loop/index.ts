@@ -170,7 +170,7 @@ async function collectHolderSnapshots(){
     transfer_sample:{sampled_at:observedAt,window_hours:24,returned_items:transferItems.length,recent_items_24h:recentCount,sample_truncated:sampleTruncated,large_transfer_threshold_pct_supply:0.1,large_transfer_count_24h:largeCount,large_transfer_volume_pct_supply_24h:pctRaw(largeRaw,supplyRaw),exchange_labeled_transfer_count_24h:exchangeLabelCount,exchange_labeled_inflow_pct_supply_24h:pctRaw(exchangeInRaw,supplyRaw),exchange_labeled_outflow_pct_supply_24h:pctRaw(exchangeOutRaw,supplyRaw),exchange_labeled_netflow_pct_supply_24h:pctRaw(exchangeInRaw-exchangeOutRaw,supplyRaw),large_transfers:largeTransfers.slice(0,20)}};
    const smallPayload={collector_version:3,chain:p.chain,contract_address:p.contract,holder_sample_count:parsed.length,holder_sample_limit:50,transfer_sample:payload.transfer_sample,common_holder_count:common.length};
    const base={asset_id:p.asset_id,source:"Blockscout",observed_at:observedAt,unit:"",quality_grade:"medium",stale_after_seconds:86400,is_derived:false,source_url:root,
-    methodology:"Top-holder balances are a daily sample of the 50 largest addresses divided by token total supply, not circulating supply. Includes exchange, bridge, treasury, locked and contract addresses. Transfer data is the latest 100 explorer records, filtered to 24h; it is a sample, not complete exchange netflow. Explorer labels are used only when explicitly present.",
+    methodology:"Top-holder balances are a daily sample of the 50 largest addresses divided by token total supply, not circulating supply. Includes exchange, bridge, treasury, locked and contract addresses. Holder counts are explorer-reported addresses, not unique people, active users, retained users or cohort retention. Transfer data is the latest 100 explorer records, filtered to 24h; it is a sample, not complete exchange flows. Explorer labels are used only when explicitly present.",
     coverage:{chain:p.chain,contract_address:p.contract,holder_sample_count:parsed.length,holder_sample_limit:50,transfer_sample_count:transferItems.length,transfer_sample_truncated:sampleTruncated,exchange_label_count:exchangeLabelCount,common_holder_count:common.length},
     payload:smallPayload};
    const written:any[]=[
@@ -181,12 +181,12 @@ async function collectHolderSnapshots(){
     {...base,metric:"top50_eoa_holder_concentration_pct",value:pctRaw(eoaRaw,supplyRaw),unit:"percent"}
    ];
    const holderCount=Number(token.holders_count);
-   if(Number.isFinite(holderCount))written.push({...base,metric:"holder_count",value:holderCount,unit:"addresses"});
+   if(Number.isFinite(holderCount))written.push({...base,metric:"holder_count",value:holderCount,unit:"addresses",quality_grade:"low",methodology:base.methodology+" This is an explorer address count, not a unique-user count, active-user measure or retention cohort."});
    if(commonChange!==null)written.push({...base,metric:"top50_common_holder_balance_change_24h_pct",value:commonChange,unit:"percent",quality_grade:common.length>=25?"medium":"low",payload:{...smallPayload,common_holder_count:common.length,common_holder_coverage_pct:common.length/50*100}});
    written.push({...base,metric:"sampled_large_transfer_count_24h",value:largeCount,unit:"transfers",quality_grade:"low"});
    written.push({...base,metric:"sampled_large_transfer_volume_pct_supply_24h",value:pctRaw(largeRaw,supplyRaw)??0,unit:"percent",quality_grade:"low"});
    if(exchangeLabelCount>0){
-    written.push({...base,metric:"sampled_exchange_netflow_pct_supply_24h",value:pctRaw(exchangeInRaw-exchangeOutRaw,supplyRaw),unit:"percent",quality_grade:sampleTruncated?"low":"medium"});
+    written.push({...base,metric:"sampled_exchange_netflow_pct_supply_24h",value:pctRaw(exchangeInRaw-exchangeOutRaw,supplyRaw),unit:"percent",quality_grade:"low"});
     written.push({...base,metric:"sampled_exchange_inflow_pct_supply_24h",value:pctRaw(exchangeInRaw,supplyRaw),unit:"percent",quality_grade:sampleTruncated?"low":"medium"});
     written.push({...base,metric:"sampled_exchange_outflow_pct_supply_24h",value:pctRaw(exchangeOutRaw,supplyRaw),unit:"percent",quality_grade:sampleTruncated?"low":"medium"});
    }
