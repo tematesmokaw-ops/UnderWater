@@ -58,32 +58,56 @@ jobs:
           VERCEL_ORG_ID: team_ZX0zznzKa0hov8WM9AVDbPxF
           VERCEL_PROJECT_ID: prj_14N5gga616RG3f0SQwU8biK6oH2V
 
-      - name: Browser smoke tests
+      - name: Verify protected preview with Vercel CLI
         env:
           BASE_URL: ${{ steps.deploy.outputs.url }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: team_ZX0zznzKa0hov8WM9AVDbPxF
+          VERCEL_PROJECT_ID: prj_14N5gga616RG3f0SQwU8biK6oH2V
+        run: |
+          set -euo pipefail
+          vercel curl "$BASE_URL/decisions.html" > /tmp/atlas-decisions.html
+          grep -q "DECISION DESK" /tmp/atlas-decisions.html
+          vercel curl "$BASE_URL/api/decision-brief" > /tmp/atlas-decision.json
+          node -e "const d=require('/tmp/atlas-decision.json'); if(!d.configured || !Array.isArray(d.briefs) || d.briefs.length < 1 || !d.governance || d.governance.live_execution_enabled !== false) process.exit(1); console.log('PASS: protected preview serves Decision Desk and live read-only API data; briefs='+d.briefs.length);"
+
+      - name: Browser interaction tests (isolated fixture server)
         run: |
           node --input-type=module <<'NODE'
           import { chromium } from 'playwright';
-          const browser = await chromium.launch({headless:true});
-          const page = await browser.newPage();
-          const failures=[];
-          page.on('pageerror', e => failures.push(e.message));
-          try {
-            const desk = await page.goto(process.env.BASE_URL+'/decisions.html',{waitUntil:'domcontentloaded'});
-            if(!desk?.ok()) throw new Error('Decision Desk page did not return HTTP 200');
-            await page.waitForFunction(()=>document.querySelector('#status')?.textContent.includes('Decision data loaded'),{timeout:20000});
-            await page.waitForSelector('#rows tr[data-i]',{timeout:20000});
+          import { createServer } from 'node:http';
+          import { readFile } from 'node:fs/promises';
+          const fixture={
+            configured:true,generated_at:new Date().toISOString(),
+            briefs:[{asset_id:'link',as_of:new Date().toISOString(),regime:'RISK-OFF',verdict:'MARKET-LED DRAWDOWN',market_score:44,relative_return_24h:-2.2,btc_return_24h:-5,eth_return_24h:-4,asset_return_24h:-7.2,confidence:'low',reasons:['The asset decline broadly tracks BTC.'],catalysts:[],missing_evidence:['On-chain active-wallet trend']}],
+            alerts:[],news:[],
+            runs:[{status:'success',started_at:new Date().toISOString(),assets_seen:20,quotes_written:56,briefs_written:20,news_written:62,errors:[],metadata:{market_provider:'Crypto.com',market_regime:'RISK-OFF'}}],
+            governance:{execution_mode:'PAPER_ONLY',live_execution_enabled:false,signing_enabled:false,order_submission_enabled:false}
+          };
+          const server=createServer(async(req,res)=>{
+            if(req.url?.startsWith('/api/decision-brief')){res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify(fixture));return;}
+            const name=(req.url||'/').split('?')[0]==='/'?'index.html':(req.url||'').split('?')[0].slice(1);
+            if(!['index.html','decisions.html','decision.html'].includes(name)){res.writeHead(404);res.end('Not found');return;}
+            res.writeHead(200,{'content-type':'text/html; charset=utf-8'});res.end(await readFile(name));
+          });
+          await new Promise(resolve=>server.listen(4173,'127.0.0.1',resolve));
+          const browser=await chromium.launch({headless:true}),page=await browser.newPage(),errors=[];
+          page.on('pageerror',e=>errors.push(e.message));
+          try{
+            const desk=await page.goto('http://127.0.0.1:4173/decisions.html',{waitUntil:'domcontentloaded'});
+            if(!desk?.ok())throw new Error('Decision Desk fixture did not load');
+            await page.waitForFunction(()=>document.querySelector('#status')?.textContent.includes('Decision data loaded'));
+            await page.waitForSelector('#rows tr[data-i]');
             await page.locator('#rows tr[data-i]').first().click();
-            await page.waitForFunction(()=>document.querySelector('#detail')?.textContent.includes('Why this verdict?'),{timeout:5000});
+            await page.waitForFunction(()=>document.querySelector('#detail')?.textContent.includes('Why this verdict?'));
             await page.getByRole('button',{name:'REFRESH DECISIONS'}).click();
-            await page.waitForFunction(()=>document.querySelector('#status')?.textContent.includes('Decision data loaded'),{timeout:20000});
-
-            const home = await page.goto(process.env.BASE_URL+'/',{waitUntil:'domcontentloaded'});
-            if(!home?.ok()) throw new Error('Main console did not return HTTP 200');
+            await page.waitForFunction(()=>document.querySelector('#status')?.textContent.includes('Decision data loaded'));
+            const home=await page.goto('http://127.0.0.1:4173/',{waitUntil:'domcontentloaded'});
+            if(!home?.ok())throw new Error('Main console fixture did not load');
             await page.locator('button.tab[data-tab="technology"]').click();
             await page.waitForFunction(()=>!document.querySelector('#technology')?.classList.contains('hide'));
-            if(!document.querySelector('#overview')?.classList.contains('hide')) throw new Error('Main console tab did not switch away from overview');
-            if(failures.length) throw new Error('Browser errors: '+failures.join(' | '));
-            console.log('PASS: decision page loads, API data renders, row details open, refresh works, and main console tab navigation works.');
-          } finally { await browser.close(); }
+            if(!document.querySelector('#overview')?.classList.contains('hide'))throw new Error('Main console tab did not switch away from overview');
+            if(errors.length)throw new Error('Browser JS errors: '+errors.join(' | '));
+            console.log('PASS: Decision Desk data render, drill-down, refresh, and main-console tab navigation.');
+          }finally{await browser.close();server.close();}
           NODE
