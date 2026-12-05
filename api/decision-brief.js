@@ -13,7 +13,7 @@ module.exports=async function handler(req,res){
    get("atlas_news_events","select=source,title,url,published_at,asset_id,category,sentiment,relevance_score,evidence&order=published_at.desc&limit=30"),
    get("atlas_protocol_registry","select=protocol_id,protocol_name,defillama_slug,official_url,watchlist_asset_id,chain_scope,token_linkage_status,relationship_note,enabled&enabled=eq.true&order=protocol_name.asc"),
    get("atlas_protocol_observations","select=protocol_id,metric,observed_at,period_start,period_end,window_label,value,unit,source,source_url,methodology_url,methodology,quality_grade,evidence_scope,token_linkage_status&order=observed_at.desc&limit=500"),
-   get("atlas_token_economic_mechanisms","select=mechanism_id,asset_id,mechanism_type,mechanism_status,beneficiary,directness,description,economic_boundary,official_source_url,secondary_source_url,holder_cashflow,metadata&enabled=eq.true&order=asset_id.asc,mechanism_id.asc"),
+   get("atlas_token_economic_mechanisms","select=mechanism_id,asset_id,mechanism_type,mechanism_status,beneficiary,directness,description,economic_boundary,official_source_url,secondary_source_url,holder_cashflow,holder_cashflow_evidence_url,metadata&enabled=eq.true&order=asset_id.asc,mechanism_id.asc"),
    get("atlas_token_economic_observations","select=id,mechanism_id,asset_id,metric,observed_at,period_start,period_end,value,unit,source,source_url,methodology_url,methodology,evidence_grade,observation_scope,block_height,transaction_hash,coverage,payload&order=observed_at.desc&limit=1000")
   ]);
   const latest=new Map();for(const b of briefs){if(!latest.has(b.asset_id))latest.set(b.asset_id,b);}
