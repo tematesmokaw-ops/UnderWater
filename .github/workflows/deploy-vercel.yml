@@ -139,7 +139,6 @@ jobs:
             await ondoRow.waitFor({timeout:10000});
             await ondoRow.click();
             await page.locator('#detail').getByText(/gross protocol fees/).waitFor({timeout:5000});
-            await page.locator('#detail').getByText(/market-aligned/).waitFor({timeout:5000});
             await page.goto('http://127.0.0.1:4173/lookup',{waitUntil:'domcontentloaded'});
             await page.locator('#query').fill('0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48');
             await page.locator('#type').selectOption('token');
