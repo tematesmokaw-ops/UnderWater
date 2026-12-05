@@ -23,7 +23,8 @@ function render(data){
  [...$("rows").querySelectorAll("tr[data-i]")].forEach(tr=>tr.addEventListener("click",()=>{
   const x=d[Number(tr.dataset.i)];
   const fmt=m=>m.unit==="USD"?new Intl.NumberFormat("en-US",{style:"currency",currency:"USD",notation:"compact",maximumFractionDigits:2}).format(m.value):Number(m.value).toFixed(2)+(m.unit?" "+m.unit:"");
-  const change=m=>m.change_7d_pct===null?"7d comparison building":(m.change_7d_pct>0?"+":"")+m.change_7d_pct.toFixed(1)+"% vs ~7d earlier";
+  const pct=v=>v===null?"building":(v>0?"+":"")+v.toFixed(1)+"%";
+  const change=m=>m.metric==="spot_change_24h_pct"?"observed 24h return": "24h "+pct(m.change_24h_pct)+" · 7d "+pct(m.change_7d_pct);
   const signals=(x.driver_signals||[]).map(s=>'<div class="reason">['+esc(s.severity.toUpperCase())+'] '+esc(s.message)+'</div>').join("");
   const metrics=(x.factor_evidence||[]).slice(0,18).map(m=>'<div class="reason"><b>'+esc(m.metric.replace(/_/g," "))+'</b>: '+esc(fmt(m))+' · '+esc(change(m))+' · '+esc(m.source)+' · '+esc(m.age_hours)+'h old</div>').join("");
   const headlines=(x.headline_leads||[]).map(h=>{
