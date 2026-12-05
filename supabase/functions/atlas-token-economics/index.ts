@@ -188,7 +188,7 @@ Deno.serve(async (req: Request) => {
     }
 
     // Venice: exact Base ERC-20 total supply and balance held by its documented staking contract.
-    if (verified.has("vvv") && (due("vvv-platform-buy-burn", "vvv_total_supply_onchain") || due("vvv-staking-emissions", "vvv_staking_contract_balance_onchain"))) {
+    if (verified.has("vvv") && (due("vvv-platform-buy-burn", "vvv_total_supply_onchain") || due("vvv-staking-emissions", "vvv_staking_contract_balance_onchain") || due("vvv-platform-buy-burn", "vvv_zero_address_burn_sink_balance_onchain"))) {
       try {
         const token = "0xacfe6019ed1a7dc6f7b508c02d1b04ec88cc21bf";
         const staking = "0x321b7ff75154472b18edb199033ff4d116f340ff";
@@ -203,19 +203,29 @@ Deno.serve(async (req: Request) => {
           if (body.error || !body.result || body.result === "0x") throw new Error("Base eth_call failed: " + JSON.stringify(body.error || body));
           return body.result as string;
         };
-        const [decimalsHex, supplyHex, balanceHex] = await Promise.all([
+        const zeroAddress = "0x0000000000000000000000000000000000000000";
+        const [decimalsHex, supplyHex, balanceHex, zeroBurnBalanceHex] = await Promise.all([
           rpc("0x313ce567"), rpc("0x18160ddd"),
-          rpc("0x70a08231" + staking.slice(2).padStart(64, "0"))
+          rpc("0x70a08231" + staking.slice(2).padStart(64, "0")),
+          rpc("0x70a08231" + zeroAddress.slice(2).padStart(64, "0"))
         ]);
         const decimals = Number(BigInt(decimalsHex));
         if (!Number.isInteger(decimals) || decimals < 0 || decimals > 36) throw new Error("Unexpected VVV decimals");
         const supply = Number(BigInt(supplyHex)) / Math.pow(10, decimals);
         const stakedBalance = Number(BigInt(balanceHex)) / Math.pow(10, decimals);
+        const zeroBurnSinkBalance = Number(BigInt(zeroBurnBalanceHex)) / Math.pow(10, decimals);
         add(metricRow("vvv-platform-buy-burn", "vvv", "vvv_total_supply_onchain", supply, "VVV",
           "Base JSON-RPC · VVV ERC-20", "https://mainnet.base.org", "https://venice.ai/faqs/all",
-          "Exact ERC-20 totalSupply() read from the verified VVV contract. Total supply is not cumulative burned supply; interpreting burn totals requires complete mint and burn event history.",
+          "Exact ERC-20 totalSupply() read from the verified VVV contract. This is issued supply, not circulating supply. Transfers to the zero address are retained in totalSupply, so the zero-address balance must be tracked separately as the burn-sink balance.",
           "onchain_metric", now, null, { network: "Base", token_contract: token, decimals },
           { total_supply_raw: supplyHex }));
+        const zeroBurnRow = metricRow("vvv-platform-buy-burn", "vvv", "vvv_zero_address_burn_sink_balance_onchain", zeroBurnSinkBalance, "VVV",
+          "Base JSON-RPC · VVV zero-address balanceOf()", "https://mainnet.base.org", "https://venice.ai/token/burns",
+          "Exact balanceOf(0x000...000) on the verified VVV contract. Venice identifies transfers to the zero address as burns; this measures the current zero-address burn-sink balance. The ERC-20 totalSupply counter is not decremented by these transfers, so this is not a holder cashflow and must not be double-subtracted from totalSupply as if it were a burn() supply reduction.",
+          "onchain_metric", now, null, { network: "Base", token_contract: token, decimals, zero_address: zeroAddress, interpretation: "cumulative_zero_address_burn_sink_balance" },
+          { raw_amount: zeroBurnBalanceHex });
+        zeroBurnRow.evidence_grade = "high";
+        add(zeroBurnRow);
         add(metricRow("vvv-staking-emissions", "vvv", "vvv_staking_contract_balance_onchain", stakedBalance, "VVV",
           "Base JSON-RPC · VVV ERC-20", "https://mainnet.base.org", "https://venice.ai/faqs/all",
           "Exact balanceOf() read for the staking contract address identified by Venice. Contract-held balance is a staking-custody proxy, not a unique-staker count and may include other contract-held balances or reward inventory.",
@@ -284,12 +294,12 @@ Deno.serve(async (req: Request) => {
           addEvent({ asset_id: "vvv", mechanism_id: mechanismId, chain: "Base", event_type: eventType,
             tx_hash: log.transactionHash, event_index: parseInt(log.logIndex, 16), block_height: Number(BigInt(log.blockNumber)),
             observed_at: blockTimes.get(log.blockNumber) || now, amount: formatUnitsExact(raw, 18), unit: "VVV",
-            source: "Base JSON-RPC · VVV ERC-20 supply event", source_url: baseUrl, evidence_grade: "high",
+            source: "Base JSON-RPC · VVV ERC-20 supply event", source_url: "https://venice.ai/token/burns", evidence_grade: "high",
             methodology: isBurn
               ? "Verified VVV ERC-20 Transfer event with recipient equal to the zero address. This is direct on-chain supply destruction; it does not represent cash paid to holders."
               : "Verified VVV ERC-20 Transfer event from the zero address. This is direct token issuance; it is not protocol revenue or a cash distribution to holders.",
             coverage: { network: "Base", token_contract: token, event_signature: transferTopic,
-              supply_effect: isBurn ? "burn" : "mint", zero_address: "0x0000000000000000000000000000000000000000" },
+              supply_effect: isBurn ? "zero_address_burn_sink_transfer" : "mint", zero_address: "0x0000000000000000000000000000000000000000" },
             payload: { from, to, raw_amount: log.data, block_hash: log.blockHash } });
         }
         if (startBlock <= backfillEnd) await saveSyncState({ collector_key: "vvv-burns-backfill", asset_id: "vvv", last_block: backfillEnd,
