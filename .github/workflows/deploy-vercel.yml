@@ -60,7 +60,7 @@ jobs:
           vercel curl "$BASE_URL/api/lookup" -X POST -H "Content-Type: application/json" -d '{"q":"0xa1606E03121b94e73dE7338b32C2b1f42986F91e","type":"wallet","chain":"ethereum"}' > /tmp/atlas-wallet-api.json
           node -e "const d=require('/tmp/atlas-wallet-api.json'); if(!d.ok || d.kind !== 'wallet' || !(d.transactions_sampled > 0)) process.exit(1); console.log('PASS: production Quick Lookup wallet API returns indexed EVM activity');"
           vercel curl "$BASE_URL/api/decision-terminal" > /tmp/atlas-decision-terminal.json
-          node -e "const d=require('/tmp/atlas-decision-terminal.json'); if(!d.configured || !Array.isArray(d.decisions) || d.decisions.length===0 || !d.decisions.every(x=>Array.isArray(x.factor_evidence) && Array.isArray(x.driver_signals) && Array.isArray(x.headline_leads))) process.exit(1); console.log('PASS: decision API includes metric-level evidence, driver flags and headline leads');"
+          node -e "const d=require('/tmp/atlas-decision-terminal.json'); const ondo=d.decisions?.find(x=>x.asset_id==='ondo'); if(!d.configured || !Array.isArray(d.decisions) || d.decisions.length===0 || !d.decisions.every(x=>Array.isArray(x.factor_evidence) && Array.isArray(x.driver_signals) && Array.isArray(x.headline_leads)) || !ondo?.driver_signals?.some(x=>x.type==='fees_without_reported_holder_capture')) process.exit(1); console.log('PASS: decision API includes ONDO fee-to-holder-capture gap, metric evidence and driver flags');"
       - name: Install Chromium browser test runner
         run: |
           npm init -y
@@ -135,6 +135,10 @@ jobs:
             await page.locator('#detail.show').waitFor({timeout:5000});
             await page.locator('#detail').getByText('24h relative to BTC').waitFor({timeout:5000});
             await page.locator('#detail').getByText(/quality (HIGH|MEDIUM|LOW|UNRATED)/).first().waitFor({timeout:5000});
+            const ondoRow=page.locator('#rows tr[data-i]').filter({hasText:'ONDO'}).first();
+            await ondoRow.waitFor({timeout:10000});
+            await ondoRow.click();
+            await page.locator('#detail').getByText(/gross protocol fees/).waitFor({timeout:5000});
             await page.goto('http://127.0.0.1:4173/lookup',{waitUntil:'domcontentloaded'});
             await page.locator('#query').fill('0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48');
             await page.locator('#type').selectOption('token');
@@ -151,7 +155,7 @@ jobs:
             await page.waitForFunction(()=>document.getElementById('headline')?.textContent.includes('LINK'),null,{timeout:10000});
             await page.waitForFunction(()=>document.getElementById('fundamentals')?.textContent.includes('Chainlink') && document.getElementById('fundamentals')?.textContent.includes('Holders revenue'),null,{timeout:10000});
             if(errors.length)throw new Error('Browser JavaScript errors: '+errors.join(' | '));
-            console.log('PASS: staged HTML in Chromium — all main tabs, Decision Terminal detail, USDC non-match, LINK protocol attribution, wallet lookup');
+            console.log('PASS: staged HTML in Chromium — all main tabs, LINK and ONDO decision drivers, USDC non-match, LINK protocol attribution, wallet lookup');
             await browser.close(); server.close();
           })().catch(error=>{console.error(error);server.close();process.exit(1);});
           NODE
