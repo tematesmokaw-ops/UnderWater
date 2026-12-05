@@ -1,0 +1,18 @@
+const timeout=()=>AbortSignal.timeout(7000);
+module.exports=async function handler(req,res){
+ if(req.method!=="GET")return res.status(405).json({error:"GET only"});
+ const base=process.env.SUPABASE_URL?.replace(/\/$/,""),key=process.env.SUPABASE_ANON_KEY||process.env.SUPABASE_PUBLISHABLE_KEY;
+ if(!base||!key)return res.status(503).json({configured:false,error:"Database not configured"});
+ const headers={apikey:key,Authorization:"Bearer "+key,Accept:"application/json"};
+ async function get(table,query){const r=await fetch(base+"/rest/v1/"+table+"?"+query,{headers,signal:timeout()});if(!r.ok)throw new Error(table+" HTTP "+r.status);return r.json();}
+ try{
+  const [briefs,alerts,runs,news]=await Promise.all([
+   get("atlas_decision_briefs","select=*&order=as_of.desc&limit=100"),
+   get("atlas_alerts","select=id,asset_id,severity,title,message,triggered_at,status,sources,quality_notes&status=eq.open&order=triggered_at.desc&limit=30"),
+   get("atlas_agent_runs","select=started_at,finished_at,status,assets_seen,quotes_written,briefs_written,news_written,errors,metadata&order=started_at.desc&limit=10"),
+   get("atlas_news_events","select=source,title,url,published_at,asset_id,category,sentiment,relevance_score,evidence&order=published_at.desc&limit=30")
+  ]);
+  const latest=new Map();for(const b of briefs){if(!latest.has(b.asset_id))latest.set(b.asset_id,b);}
+  return res.status(200).json({configured:true,generated_at:new Date().toISOString(),briefs:[...latest.values()].sort((a,b)=>a.asset_id.localeCompare(b.asset_id)),alerts,runs,news,governance:{execution_mode:"PAPER_ONLY",live_execution_enabled:false,signing_enabled:false,order_submission_enabled:false}});
+ }catch(e){return res.status(502).json({error:"Decision brief read failed",detail:String(e.message||e)});}
+};
