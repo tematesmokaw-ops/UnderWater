@@ -36,11 +36,12 @@ function category(t:string){const s=t.toLowerCase();if(/exploit|hack|breach|vuln
 function sentiment(t:string){const s=t.toLowerCase();if(/exploit|hack|breach|drain|lawsuit|delist|halt|vulnerab|investigation/.test(s))return "negative";if(/partnership|integrat|launch|mainnet|adoption|revenue|approval|listing|upgrade/.test(s))return "positive";return "unknown";}
 function matches(a:any,title:string){const name=String(a.name||"").toLowerCase();const symbol=String(a.symbol||"").toUpperCase();const fullName=name.length>5&&title.toLowerCase().includes(name);const ticker=new RegExp("(^|[^A-Z0-9])"+symbol+"([^A-Z0-9]|$)").test(title);return fullName||ticker;}
 function makeBrief(a:any,q:any,btc:any,eth:any,regime:string,now:string,catalysts:any[]){
- const ret=n(q.c)*100,btcRet=n(btc?.c)*100,ethRet=n(eth?.c)*100,relative=ret!==null&&btcRet!==null?ret-btcRet:null,volume=n(q.vv),bid=n(q.b),ask=n(q.k);
+ q=q||{}; const ret=n(q.c)*100,btcRet=n(btc?.c)*100,ethRet=n(eth?.c)*100,relative=ret!==null&&btcRet!==null?ret-btcRet:null,volume=n(q.vv),bid=n(q.b),ask=n(q.k);
  const spread=bid&&ask&&ask>=bid?(ask-bid)/((ask+bid)/2)*10000:null;
  const reasons:string[]=[];let verdict="WAIT / GATHER EVIDENCE",score=50,confidence="low";
  const missing=["On-chain active-wallet and retention trend","Net exchange flows and large-holder flows","Protocol fees/revenue and token value capture","Upcoming unlocks/emissions and verified circulating supply","Current audit, admin-key and governance status","Multi-venue executable liquidity and depth"];
  if(a.identity_gate===true||a.identity_status==="blocked"){verdict="HARD STOP · IDENTITY";reasons.push("Token identity is explicitly blocked in the registry.");}
+ else if(!q.i){verdict="NO VERIFIED MARKET PAIR";reasons.push("No fresh exact-symbol Crypto.com spot pair was matched; market attribution is unavailable.");}
  else {
   if(regime==="RISK-OFF")reasons.push("Market regime is risk-off: BTC 24h return "+(btcRet===null?"unavailable":btcRet.toFixed(2)+"%")+".");
   else if(regime==="RISK-ON")reasons.push("Market regime is risk-on by the BTC 24h return proxy.");
@@ -54,7 +55,7 @@ function makeBrief(a:any,q:any,btc:any,eth:any,regime:string,now:string,catalyst
   if(spread!==null&&spread>100)reasons.push("Observed single-venue bid/ask spread is "+spread.toFixed(1)+" bps; execution liquidity may be thin.");
   if(a.identity_status!=="verified")reasons.push("Canonical token/contract identity is unverified; any conclusion remains research-only.");
   if(catalysts.length)reasons.push("Relevant headlines exist, but headline matching is a lead only; verify the primary source and actual token economics.");
-  if(ret!==null&&btcRet!==null&&spread!==null)confidence="medium";
+  confidence="low";
  }
  return {asset_id:a.asset_id,as_of:now,regime,verdict,market_score:Number(score.toFixed(2)),relative_return_24h:relative,btc_return_24h:btcRet,eth_return_24h:ethRet,asset_return_24h:ret,volume_24h_usd:volume,spread_bps:spread,reasons,catalysts,missing_evidence:missing,confidence,execution_mode:"PAPER_ONLY"};
 }
@@ -75,9 +76,13 @@ Deno.serve(async(req)=>{
   const regime=btcRet===null?"UNKNOWN":btcRet<=-0.03?"RISK-OFF":btcRet>=0.03?"RISK-ON":"MIXED";
   const observations:any[]=[],briefs:any[]=[],alerts:any[]=[],news:any[]=[];let matched=0;
   for(const a of assets){
-   const q=find(String(a.symbol||"").toUpperCase());if(!q)continue;
-   const ts=Number(q.t),age=ts>0?(Date.now()-ts)/1000:Infinity;if(age< -30||age>900)continue;
-   const price=n(q.a),change=n(q.c),volume=n(q.vv),bid=n(q.b),ask=n(q.k);if(!(price&&price>0))continue;matched++;
+   if(a.identity_gate===true||a.identity_status==="blocked"){briefs.push(makeBrief(a,null,btc,eth,regime,now,[]));continue;}
+   const q=find(String(a.symbol||"").toUpperCase());
+   if(!q){briefs.push(makeBrief(a,null,btc,eth,regime,now,[]));continue;}
+   const ts=Number(q.t),age=ts>0?(Date.now()-ts)/1000:Infinity;
+   if(age< -30||age>900){briefs.push(makeBrief(a,null,btc,eth,regime,now,[]));continue;}
+   const price=n(q.a),change=n(q.c),volume=n(q.vv),bid=n(q.b),ask=n(q.k);
+   if(!(price&&price>0)){briefs.push(makeBrief(a,null,btc,eth,regime,now,[]));continue;}matched++;
    const spread=bid&&ask&&ask>=bid?(ask-bid)/((ask+bid)/2)*10000:null;
    const common={asset_id:a.asset_id,source:"Crypto.com",observed_at:now,quality_grade:"medium",stale_after_seconds:900,is_derived:false,source_url:"https://exchange-developer.crypto.com/exchange/v1/docs/api/rest-single-page/",methodology:"Single-venue public spot ticker, exact instrument symbol match. Not consolidated liquidity and not contract identity verification.",coverage:{venue:"Crypto.com Exchange",instrument:q.i,identity_status:a.identity_status,age_seconds:Math.round(age)}};
    const add=(metric:string,value:number|null,unit:string,derived=false)=>{if(value!==null&&Number.isFinite(value))observations.push({...common,metric,value,unit,is_derived:derived});};
