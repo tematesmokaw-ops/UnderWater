@@ -296,7 +296,7 @@ Deno.serve(async (req: Request) => {
             observed_at: blockTimes.get(log.blockNumber) || now, amount: formatUnitsExact(raw, 18), unit: "VVV",
             source: "Base JSON-RPC · VVV ERC-20 supply event", source_url: "https://venice.ai/token/burns", evidence_grade: "high",
             methodology: isBurn
-              ? "Verified VVV ERC-20 Transfer event with recipient equal to the zero address. This is direct on-chain supply destruction; it does not represent cash paid to holders."
+              ? "Verified VVV ERC-20 Transfer event with recipient equal to the zero address. Venice documents these zero-address transfers as burns; they are burn-sink transfers, not holder cashflow. The token contract totalSupply counter is not decremented by the transfer, so track zero-address balance separately from issued supply."
               : "Verified VVV ERC-20 Transfer event from the zero address. This is direct token issuance; it is not protocol revenue or a cash distribution to holders.",
             coverage: { network: "Base", token_contract: token, event_signature: transferTopic,
               supply_effect: isBurn ? "zero_address_burn_sink_transfer" : "mint", zero_address: "0x0000000000000000000000000000000000000000" },
