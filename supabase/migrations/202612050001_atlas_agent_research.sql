@@ -94,3 +94,20 @@ select cron.schedule(
     );
   $job$
 );
+
+select cron.schedule(
+  'atlas-research-retention-90d',
+  '45 4 * * *',
+  $job$
+    with old_news as (
+      delete from public.atlas_news_events where coalesce(published_at,ingested_at) < now() - interval '90 days' returning 1
+    ), old_briefs as (
+      delete from public.atlas_decision_briefs where as_of < now() - interval '90 days' returning 1
+    ), old_runs as (
+      delete from public.atlas_agent_runs where started_at < now() - interval '30 days' returning 1
+    )
+    select (select count(*) from old_news) as news_deleted,
+           (select count(*) from old_briefs) as briefs_deleted,
+           (select count(*) from old_runs) as runs_deleted;
+  $job$
+);
