@@ -14,6 +14,7 @@ async function get(url,ms=4500){
 }
 const safe=async(url,ms)=>{try{return await get(url,ms)}catch(e){return {__error:String(e.message||e)}}};
 const err=x=>x&&x.__error?x.__error:null;
+const flag=v=>v==null?null:(String(v)==="1"||v===true);
 const n=x=>{const v=Number(x);return Number.isFinite(v)?v:null};
 function formatUnits(raw,decimals=18){if(raw==null)return null;try{const d=Math.min(36,Math.max(0,Number(decimals)||0)),s=BigInt(String(raw)).toString();if(!d)return s;const p=s.padStart(d+1,"0"),whole=p.slice(0,-d),frac=p.slice(-d).replace(/0+$/,"");return whole+(frac?"."+frac:"");}catch{return String(raw);}}
 const norm=s=>String(s||"").toLowerCase().replace(/[^a-z0-9]/g,"");
@@ -67,13 +68,14 @@ async function tokenLookup(address){
   const token=baseIsToken?p.baseToken:p.quoteToken;
   const chainKey=chainForDex(p.chainId),chain=chainKey==="solana"?{id:null,host:null,label:"Solana"}:(chainKey?CHAINS[chainKey]:null);
   const protocolSlug=slug(token.name);
-  const [protocol,fees,contract,holders,tokenInfo,transfers,perp,oi,oiHist,repoSearch]=await Promise.all([
+  const [protocol,fees,contract,holders,tokenInfo,transfers,securityResult,perp,oi,oiHist,repoSearch]=await Promise.all([
     safe("https://api.llama.fi/protocol/"+protocolSlug),
     safe("https://api.llama.fi/summary/fees/"+protocolSlug),
     chain?.id?safe("https://sourcify.dev/server/v2/contract/"+chain.id+"/"+address+"?fields=match,creationMatch,chainId,address,metadata"):Promise.resolve(null),
     chain?.host?safe(chain.host+"/api/v2/tokens/"+address+"/holders?items_count=50"):Promise.resolve(null),
     chain?.host?safe(chain.host+"/api/v2/tokens/"+address):Promise.resolve(null),
     chain?.host?safe(chain.host+"/api/v2/tokens/"+address+"/transfers?items_count=50"):Promise.resolve(null),
+    chain?.id?safe("https://api.gopluslabs.io/api/v1/token_security/"+chain.id+"?contract_addresses="+address.toLowerCase()):(chainKey==="solana"?safe("https://api.gopluslabs.io/api/v1/solana/token_security?contract_addresses="+address):Promise.resolve(null)),
     safe("https://fapi.binance.com/fapi/v1/premiumIndex?symbol="+encodeURIComponent(token.symbol.toUpperCase()+"USDT")),
     safe("https://fapi.binance.com/fapi/v1/openInterest?symbol="+encodeURIComponent(token.symbol.toUpperCase()+"USDT")),
     safe("https://fapi.binance.com/futures/data/openInterestHist?symbol="+encodeURIComponent(token.symbol.toUpperCase()+"USDT")+"&period=1d&limit=7"),
@@ -82,6 +84,8 @@ async function tokenLookup(address){
   const protocolOk=protocol&&!protocol.__error&&protocol.name;
   const tvl=protocolOk?protocol.currentChainTvls||protocol.tvl:null;
   const feeSummary=fees&&!fees.__error?fees:null;
+  const securityData=securityResult&&!securityResult.__error?(securityResult.result?.[address.toLowerCase()]||securityResult.result?.[address]||null):null;
+  const security={available:!!securityData,provider:"GoPlus Security",open_source:flag(securityData?.is_open_source),proxy:flag(securityData?.is_proxy),honeypot:flag(securityData?.is_honeypot),cannot_buy:flag(securityData?.cannot_buy),cannot_sell_all:flag(securityData?.cannot_sell_all),mintable:flag(securityData?.is_mintable??securityData?.mintable?.status),freezable:flag(securityData?.freezable?.status),closable:flag(securityData?.closable?.status),non_transferable:flag(securityData?.non_transferable),metadata_mutable:flag(securityData?.metadata_mutable?.status??securityData?.metadata_mutable),buy_tax_pct:n(securityData?.buy_tax)==null?null:n(securityData.buy_tax)*100,sell_tax_pct:n(securityData?.sell_tax)==null?null:n(securityData.sell_tax)*100,transfer_tax_pct:n(securityData?.transfer_tax)==null?null:n(securityData.transfer_tax)*100,holder_count:n(securityData?.holder_count),creator_address:securityData?.creator_address||null,creator_share_pct:n(securityData?.creator_percent)==null?null:n(securityData.creator_percent)*100,top_holders:(securityData?.holders||[]).slice(0,5).map(h=>({address:h.address,tag:h.tag||null,share_pct:n(h.percent)==null?null:n(h.percent)*100,is_contract:h.is_contract===1,is_locked:h.is_locked===1})),provider_error:err(securityResult),note:"Automated risk intelligence, not a third-party audit or a guarantee of safety."};
   const holderItems=Array.isArray(holders?.items)?holders.items:[];
   const totalSupply=n(tokenInfo?.total_supply);
   const top10Raw=holderItems.slice(0,10).reduce((s,h)=>s+(n(h.value)||0),0);
@@ -103,11 +107,12 @@ async function tokenLookup(address){
     holders:{sampled:holderItems.length,total_supply:tokenInfo?.total_supply||null,top10_share_pct:top10Pct,top_holders:holderItems.slice(0,10).map(h=>({address:h.address?.hash||null,quantity:h.value,share_pct:n(h.value)&&totalSupply?n(h.value)/totalSupply*100:null})),source:chain?"Blockscout explorer":"Unavailable for this chain",coverage:"Top-holder endpoint sample only; labels/exchange attribution may be absent."},
     activity:{transfers_sampled:transferItems.length,unique_addresses_24h_sample:active24.size,unique_addresses_7d_sample:active7d.size,labelled_exchange_transfers_sample:exchangeNet.count,labelled_exchange_in_sample:exchangeNet.in,labelled_exchange_out_sample:exchangeNet.out,largest_recent_transfers:topTransfers,source:chain?"Blockscout indexed token transfers":"Unavailable for this chain",coverage:"Recent 50 indexed token transfers only. Not a complete active-wallet series, verified exchange netflow or whale classification.",provider_error:err(transfers)},
     derivatives:{binance_symbol:token.symbol.toUpperCase()+"USDT",funding_rate:n(perp?.lastFundingRate),open_interest_contracts:n(oi?.openInterest),open_interest_usd:n(perp?.markPrice)&&n(oi?.openInterest)?n(perp.markPrice)*n(oi.openInterest):null,open_interest_change_7d_pct:oiChange,source:"Binance USD-M public futures endpoints",availability:err(perp)||err(oi)||null},
+    security,
     contract:{verified:!!(contract&&!contract.__error&&(contract.match||contract.creationMatch)||tokenInfo?.is_verified),match:contract?.match|| (tokenInfo?.is_verified?"explorer_verified":null),creation_match:contract?.creationMatch||null,chain_id:chain?.id||null,source:"Sourcify API v2 + Blockscout token metadata",audit_status:"not independently verified",note:"Source-code verification is not a security audit. Audit scope and findings require a primary audit report."},
     development:{repository:repo?repo.full_name:null,url:repo?.html_url||null,stars:repo?.stargazers_count??null,updated_at:repo?.updated_at||null,commits_30d:commits30d,source:"GitHub public API",note:"Repository matching is heuristic; verify the official repository before relying on activity."},
     unlocks:{status:"not_available_from_a reliable free keyless API",next_unlock:null,emissions:null,note:"No unlock date is inferred. Tokenomist API access is paid; verify project vesting documentation and public schedules."},
     evidence_gaps:[...(!protocolOk?["Protocol TVL/fees slug not confidently matched"]:[]),...(!holderItems.length?["Top-holder concentration unavailable"]:[]),...(transferItems.length===0?["Token transfer activity sample unavailable"]:[]),...(!contract||contract.__error?["Contract verification lookup unavailable"]:[]),...(!repo?["Official development repository not identified"]:[]),"Daily active-wallet growth and retention require a chain-specific indexed dataset; DEX pair data is not a substitute.","Exchange netflows require labelled exchange wallets; raw transfers alone cannot establish exchange flows.","Unlock/emission calendar requires primary vesting data or a licensed provider."],
-    sources:[{name:"DexScreener",url:"https://dexscreener.com"},{name:"DeFiLlama",url:"https://api-docs.defillama.com/"},{name:"Sourcify",url:"https://docs.sourcify.dev/docs/api/"},{name:"GitHub",url:"https://docs.github.com/en/rest"}]
+    sources:[{name:"DexScreener",url:"https://dexscreener.com"},{name:"DeFiLlama",url:"https://api-docs.defillama.com/"},{name:"Sourcify",url:"https://docs.sourcify.dev/docs/api/"},{name:"GoPlus Security",url:"https://docs.gopluslabs.io/reference/api-overview"},{name:"GitHub",url:"https://docs.github.com/en/rest"}]
   };
 }
 module.exports=async function handler(req,res){
