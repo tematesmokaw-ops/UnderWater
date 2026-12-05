@@ -7,7 +7,7 @@ const CHAINS = {
   avalanche:{id:43114,host:"https://avalanche.blockscout.com",label:"Avalanche"},
 };
 const timeout=ms=>AbortSignal.timeout(ms);
-async function get(url,ms=8500){
+async function get(url,ms=4500){
   const r=await fetch(url,{headers:{accept:"application/json","user-agent":"ATLAS-Research/1.0 (+https://atlas-meta-scout.vercel.app)"},signal:timeout(ms)});
   if(!r.ok)throw new Error("HTTP "+r.status+" from "+new URL(url).hostname);
   return r.json();
@@ -62,14 +62,14 @@ async function tokenLookup(address){
   if(!p)return {kind:"token",address,found:false,error:err(pairsData)||"No exact contract match found on DexScreener. Confirm chain and address."};
   const baseIsToken=p.baseToken.address.toLowerCase()===address.toLowerCase();
   const token=baseIsToken?p.baseToken:p.quoteToken;
-  const chainKey=chainForDex(p.chainId),chain=chainKey?CHAINS[chainKey]:null;
+  const chainKey=chainForDex(p.chainId),chain=chainKey==="solana"?{id:null,host:null,label:"Solana"}:(chainKey?CHAINS[chainKey]:null);
   const protocolSlug=slug(token.name);
   const [protocol,fees,contract,holders,transfers,perp,oi,oiHist,repoSearch]=await Promise.all([
     safe("https://api.llama.fi/protocol/"+protocolSlug),
     safe("https://api.llama.fi/summary/fees/"+protocolSlug),
-    chain?safe("https://sourcify.dev/server/v2/contract/"+chain.id+"/"+address+"?fields=match,creationMatch,chainId,address,metadata"):Promise.resolve(null),
-    chain?safe(chain.host+"/api/v2/tokens/"+address+"/holders"):Promise.resolve(null),
-    chain?safe(chain.host+"/api/v2/tokens/"+address+"/transfers?type=ERC-20&limit=50"):Promise.resolve(null),
+    chain?.id?safe("https://sourcify.dev/server/v2/contract/"+chain.id+"/"+address+"?fields=match,creationMatch,chainId,address,metadata"):Promise.resolve(null),
+    chain?.host?safe(chain.host+"/api/v2/tokens/"+address+"/holders"):Promise.resolve(null),
+    chain?.host?safe(chain.host+"/api/v2/tokens/"+address+"/transfers?type=ERC-20&limit=50"):Promise.resolve(null),
     safe("https://fapi.binance.com/fapi/v1/premiumIndex?symbol="+encodeURIComponent(token.symbol.toUpperCase()+"USDT")),
     safe("https://fapi.binance.com/fapi/v1/openInterest?symbol="+encodeURIComponent(token.symbol.toUpperCase()+"USDT")),
     safe("https://fapi.binance.com/futures/data/openInterestHist?symbol="+encodeURIComponent(token.symbol.toUpperCase()+"USDT")+"&period=1d&limit=7"),
@@ -118,7 +118,7 @@ module.exports=async function handler(req,res){
       return send(res,200,{ok:true,...result,analyzed_at:new Date().toISOString(),safety:"Read-only public-chain lookup. No wallet connection or signing."});
     }
     if(type==="token"||type==="auto"){
-      if(!evm)return send(res,400,{error:"Token contract lookup currently supports EVM addresses. Use Wallet mode for Solana addresses."});
+      if(!evm&&!sol)return send(res,400,{error:"Token lookup requires an EVM contract or Solana mint address."});
       const result=await tokenLookup(q);
       if(!result.found)return send(res,404,{ok:false,...result});
       return send(res,200,{ok:true,...result,analyzed_at:new Date().toISOString(),safety:"Read-only public data. No wallet connection, signing or order submission."});
