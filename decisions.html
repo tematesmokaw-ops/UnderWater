@@ -61,15 +61,17 @@ function protocolContext(assetId){
 function tokenEconomics(assetId){
  const mapped=tokenMechanisms.filter(m=>m.asset_id===assetId);
  if(!mapped.length)return '<div class="reason"><b>TOKEN VALUE-CAPTURE EVIDENCE</b><div class="muted small">No documented token-specific mechanism is currently mapped. Missing evidence is not evidence of zero value capture.</div></div>';
- const events=tokenEconomicEvents.filter(e=>e.asset_id===assetId).sort((a,b)=>Date.parse(b.observed_at)-Date.parse(a.observed_at)).slice(0,20);
+ const events=tokenEconomicEvents.filter(e=>e.asset_id===assetId).sort((a,b)=>{const at=a.payload?.block_timestamp?Date.parse(a.payload.block_timestamp):0,bt=b.payload?.block_timestamp?Date.parse(b.payload.block_timestamp):0;return bt-at||(Number(b.block_height)||0)-(Number(a.block_height)||0);}).slice(0,20);
  const eventPanel='<div class="reason"><b>ON-CHAIN EVENT LEDGER</b><div class="muted small">Events are transaction-level evidence. A zero-address VVV transfer is a burn-sink movement and remains included in the contract totalSupply counter. Render events count as burns only when an SPL Burn/BurnChecked instruction is present; other ATA movements remain transfers.</div>'+
  (events.map(e=>{
   const amount=Number(e.amount),formatted=Number.isFinite(amount)?new Intl.NumberFormat("en-US",{maximumFractionDigits:8}).format(amount)+" "+e.unit:String(e.amount)+" "+e.unit;
   const href=e.chain==="Base"?"https://basescan.org/tx/"+encodeURIComponent(e.tx_hash):e.chain==="Solana"?"https://solscan.io/tx/"+encodeURIComponent(e.tx_hash):"";
   const label=e.event_type==="burn"?(e.chain==="Base"?"verified zero-address burn-sink transfer":"verified SPL burn instruction"):e.event_type==="mint"?"verified mint from zero address":e.event_type==="staking_change"?"verified staking emission-rate change":"account movement · not a verified burn";
-  return '<div class="reason"><b>'+esc(label)+'</b>: '+esc(formatted)+' · '+esc(e.chain)+' · '+esc(new Date(e.observed_at).toLocaleString())+(href?' · <a target="_blank" rel="noopener noreferrer" href="'+esc(href)+'">transaction</a>':'')+'<div class="muted small">'+esc(e.methodology)+'</div></div>';
+  const timeLabel=e.payload?.block_timestamp?new Date(e.payload.block_timestamp).toLocaleString():"block time pending · ingested "+new Date(e.observed_at).toLocaleString();
+  const blockLabel=e.block_height?" · block "+e.block_height:"";
+  return '<div class="reason"><b>'+esc(label)+'</b>: '+esc(formatted)+' · '+esc(e.chain)+blockLabel+' · '+esc(timeLabel)+(href?' · <a target="_blank" rel="noopener noreferrer" href="'+esc(href)+'">transaction</a>':'')+'<div class="muted small">'+esc(e.methodology)+'</div></div>';
  }).join("")||'<div class="muted small">No transaction events ingested yet. Historical backfill may still be running.</div>')+'</div>';
- return '<div class="reason"><b>TOKEN VALUE-CAPTURE EVIDENCE</b><div class="muted small">Mechanism documentation and measured observations are kept separate. Burns reduce supply; they are not cash distributions. Emissions-funded staking rewards are not protocol revenue.</div>'+
+ return '<div class="reason"><b>TOKEN VALUE-CAPTURE EVIDENCE</b><div class="muted small">Mechanism documentation and measured observations are kept separate. Burn-sink transfers remove tokens from accessible circulation but may not decrement the contract issued-supply counter. They are not cash distributions. Emissions-funded staking rewards are not protocol revenue.</div>'+
  mapped.map(m=>{
   const rows=tokenEconomicObservations.filter(o=>o.mechanism_id===m.mechanism_id).sort((a,b)=>Date.parse(b.observed_at)-Date.parse(a.observed_at));
   const groups=new Map();for(const o of rows){if(!groups.has(o.metric))groups.set(o.metric,[]);if(groups.get(o.metric).length<3)groups.get(o.metric).push(o);}
