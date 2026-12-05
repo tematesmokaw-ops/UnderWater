@@ -56,7 +56,8 @@ function decide(asset, observations, timestamp){
     if(!Number.isFinite(t)) continue;
     const g=groupMetric(o.metric);
     if(!g) continue;
-    if(!latestByFactor[g]||t>latestByFactor[g].time) latestByFactor[g]={time:t,source:o.source,metric:o.metric,stale_after_seconds:o.stale_after_seconds,quality_grade:o.quality_grade};
+    const current=latestByFactor[g],usable=["high","medium"].includes(String(o.quality_grade||"").toLowerCase()),currentUsable=current&&["high","medium"].includes(String(current.quality_grade||"").toLowerCase());
+    if(!current||t>current.time||(t===current.time&&usable&&!currentUsable)) latestByFactor[g]={time:t,source:o.source,metric:o.metric,stale_after_seconds:o.stale_after_seconds,quality_grade:o.quality_grade};
     if(o.source)sources.add(o.source);
   }
   let coverage=0,staleFactors=[],freshFactors=[];
