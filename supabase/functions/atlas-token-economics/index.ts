@@ -259,8 +259,11 @@ Deno.serve(async (req: Request) => {
         const ranges = startBlock <= backfillEnd ? [[startBlock, backfillEnd], [liveStart, latestBlock]] : [[liveStart, latestBlock]];
         const seenLogs = new Map<string, any>();
         for (const [from, to] of ranges) {
-          const logs = await rpcCall(baseUrl, "eth_getLogs", [{ address: token, fromBlock: "0x" + from.toString(16), toBlock: "0x" + to.toString(16), topics: [transferTopic, null, zeroTopic] }]);
-          for (const log of logs || []) seenLogs.set(log.transactionHash + "|" + parseInt(log.logIndex, 16), log);
+          const [burnLogs, mintLogs] = await Promise.all([
+            rpcCall(baseUrl, "eth_getLogs", [{ address: token, fromBlock: "0x" + from.toString(16), toBlock: "0x" + to.toString(16), topics: [transferTopic, null, zeroTopic] }]),
+            rpcCall(baseUrl, "eth_getLogs", [{ address: token, fromBlock: "0x" + from.toString(16), toBlock: "0x" + to.toString(16), topics: [transferTopic, zeroTopic] }])
+          ]);
+          for (const log of [...(burnLogs || []), ...(mintLogs || [])]) seenLogs.set(log.transactionHash + "|" + parseInt(log.logIndex, 16), log);
         }
         const logs = [...seenLogs.values()], blockNums = [...new Set(logs.map((x: any) => x.blockNumber))], blockTimes = new Map<string, string>();
         await Promise.all(blockNums.map(async (hex: string) => {
@@ -268,13 +271,20 @@ Deno.serve(async (req: Request) => {
         }));
         for (const log of logs) {
           const from = "0x" + String(log.topics?.[1] || "").slice(-40), to = "0x" + String(log.topics?.[2] || "").slice(-40), raw = BigInt(log.data || "0x0");
-          if (to.toLowerCase() !== "0x0000000000000000000000000000000000000000" || raw <= 0n) continue;
-          addEvent({ asset_id: "vvv", mechanism_id: "vvv-platform-buy-burn", chain: "Base", event_type: "burn",
+          const isBurn = to.toLowerCase() === "0x0000000000000000000000000000000000000000" && from.toLowerCase() !== "0x0000000000000000000000000000000000000000";
+          const isMint = from.toLowerCase() === "0x0000000000000000000000000000000000000000" && to.toLowerCase() !== "0x0000000000000000000000000000000000000000";
+          if ((!isBurn && !isMint) || raw <= 0n) continue;
+          const eventType = isBurn ? "burn" : "mint";
+          const mechanismId = isBurn ? "vvv-platform-buy-burn" : "vvv-staking-emissions";
+          addEvent({ asset_id: "vvv", mechanism_id: mechanismId, chain: "Base", event_type: eventType,
             tx_hash: log.transactionHash, event_index: parseInt(log.logIndex, 16), block_height: Number(BigInt(log.blockNumber)),
             observed_at: blockTimes.get(log.blockNumber) || now, amount: formatUnitsExact(raw, 18), unit: "VVV",
-            source: "Base JSON-RPC · VVV Transfer-to-zero event", source_url: baseUrl, evidence_grade: "high",
-            methodology: "Verified VVV ERC-20 Transfer event with recipient equal to the zero address. This is direct on-chain supply destruction; it does not represent cash paid to holders.",
-            coverage: { network: "Base", token_contract: token, event_signature: transferTopic, burn_destination: "0x0000000000000000000000000000000000000000" },
+            source: "Base JSON-RPC · VVV ERC-20 supply event", source_url: baseUrl, evidence_grade: "high",
+            methodology: isBurn
+              ? "Verified VVV ERC-20 Transfer event with recipient equal to the zero address. This is direct on-chain supply destruction; it does not represent cash paid to holders."
+              : "Verified VVV ERC-20 Transfer event from the zero address. This is direct token issuance; it is not protocol revenue or a cash distribution to holders.",
+            coverage: { network: "Base", token_contract: token, event_signature: transferTopic,
+              supply_effect: isBurn ? "burn" : "mint", zero_address: "0x0000000000000000000000000000000000000000" },
             payload: { from, to, raw_amount: log.data, block_hash: log.blockHash } });
         }
         if (startBlock <= backfillEnd) await saveSyncState({ collector_key: "vvv-burns-backfill", asset_id: "vvv", last_block: backfillEnd,
@@ -307,14 +317,29 @@ Deno.serve(async (req: Request) => {
           const post = (tx.meta.postTokenBalances || []).find((x: any) => x.accountIndex === accountIndex && x.mint === mint);
           const preAmount = BigInt(pre?.uiTokenAmount?.amount || "0"), postAmount = BigInt(post?.uiTokenAmount?.amount || "0"), delta = postAmount - preAmount;
           if (delta === 0n) continue;
-          addEvent({ asset_id: "render", mechanism_id: "render-bme-buy-burn", chain: "Solana", event_type: "transfer",
+          const outer = tx.transaction?.message?.instructions || [];
+          const inner = (tx.meta.innerInstructions || []).flatMap((x: any) => x.instructions || []);
+          const burnIx = [...outer, ...inner].find((ix: any) => {
+            const parsed = ix.parsed, info = parsed?.info || {};
+            return delta < 0n && /burn/i.test(String(parsed?.type || "")) &&
+              info.account === account && info.mint === mint;
+          });
+          const burnRaw = burnIx?.parsed?.info?.amount || burnIx?.parsed?.info?.tokenAmount?.amount;
+          const isVerifiedBurn = Boolean(burnIx);
+          const eventAmount = isVerifiedBurn && burnRaw ? BigInt(burnRaw) : (delta < 0n ? -delta : delta);
+          addEvent({ asset_id: "render", mechanism_id: "render-bme-buy-burn", chain: "Solana", event_type: isVerifiedBurn ? "burn" : "transfer",
             tx_hash: sig.signature, event_index: 0, block_height: Number(sig.slot),
             observed_at: tx.blockTime ? new Date(Number(tx.blockTime) * 1000).toISOString() : now,
-            amount: formatUnitsExact(delta < 0n ? -delta : delta, 8), unit: "RENDER",
-            source: "Solana JSON-RPC · Foundation-linked burn multi-sig ATA", source_url: "https://api.mainnet-beta.solana.com", evidence_grade: "medium",
-            methodology: "Net RENDER token-balance change for the Foundation-linked multi-sig ATA. Positive values are inflows and negative values are outflows. This is account-flow evidence, not proof that the tokens were permanently burned or that every Render burn pipeline is covered.",
-            coverage: { network: "Solana", token_mint: mint, token_account: account, direction: delta > 0n ? "inflow" : "outflow", interpretation: "account_movement_not_verified_burn" },
-            payload: { pre_amount_raw: preAmount.toString(), post_amount_raw: postAmount.toString(), delta_raw: delta.toString() } });
+            amount: formatUnitsExact(eventAmount, 8), unit: "RENDER",
+            source: "Solana JSON-RPC · Foundation-linked burn multi-sig ATA", source_url: "https://api.mainnet-beta.solana.com",
+            evidence_grade: isVerifiedBurn ? "high" : "medium",
+            methodology: isVerifiedBurn
+              ? "Parsed SPL Token Burn/BurnChecked instruction for the official Foundation-linked burn ATA and RENDER mint. This proves supply reduction for this transaction, but does not establish that every Render burn pipeline or dispersed burn is covered."
+              : "Net RENDER token-balance change for the Foundation-linked multi-sig ATA. Positive values are inflows and negative values are outflows. This is account-flow evidence, not proof that the tokens were permanently burned.",
+            coverage: { network: "Solana", token_mint: mint, token_account: account, direction: delta > 0n ? "inflow" : "outflow",
+              interpretation: isVerifiedBurn ? "verified_spl_burn_instruction" : "account_movement_not_verified_burn" },
+            payload: { pre_amount_raw: preAmount.toString(), post_amount_raw: postAmount.toString(), delta_raw: delta.toString(),
+              burn_instruction_type: burnIx?.parsed?.type || null, burn_instruction_info: burnIx?.parsed?.info || null } });
         }
         let nextCursor = state?.cursor_value || null, backfillComplete = complete;
         if (!complete && (signatures || []).length) nextCursor = signatures[signatures.length - 1].signature;
