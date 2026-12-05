@@ -8,7 +8,8 @@ const DEFAULT_FRESHNESS_SECONDS={market:900,adoption:172800,economics:604800,sup
 function groupMetric(metric){
   const m=String(metric||"").toLowerCase();
   if(/price|return|change_24h|change_pct|market_cap|volume|spread|depth|liquidity|order_book/.test(m)) return "market";
-  if(/active_wallet|active_address|transaction|user|holder|retention|cohort/.test(m)) return "adoption";
+  if(/holder_concentration|top\\d+_holder|large_transfer|exchange.*flow|netflow|whale/.test(m)) return "supply";
+  if(/active_wallet|active_address|transaction|user|holder_count|retention|cohort/.test(m)) return "adoption";
   if(/fee|revenue|tvl|protocol_volume|stablecoin|token_capture|buyback|staking_reward/.test(m)) return "economics";
   if(/commit|contributor|release|github|developer|integration|sdk/.test(m)) return "development";
   if(/unlock|circulating_supply|emission|supply|vesting|fdv/.test(m)) return "supply";
@@ -26,7 +27,7 @@ function buildMetricEvidence(observations,timestamp){
   const value=Number(o.value);
   if(!metric||!Number.isFinite(t)||o.value===null||o.value===undefined||!Number.isFinite(value))continue;
   if(!byMetric.has(metric))byMetric.set(metric,[]);
-  byMetric.get(metric).push({time:t,value,unit:o.unit||"",source:o.source||"unknown",quality_grade:o.quality_grade||"ungraded",stale_after_seconds:o.stale_after_seconds||null});
+  byMetric.get(metric).push({time:t,value,unit:o.unit||"",source:o.source||"unknown",quality_grade:o.quality_grade||"ungraded",stale_after_seconds:o.stale_after_seconds||null,payload:o.payload||null,coverage:o.coverage||null,methodology:o.methodology||null});
  }
  const nearestPrior=(history,targetMs,toleranceMs)=>{
   const latest=history[0];
@@ -41,7 +42,7 @@ function buildMetricEvidence(observations,timestamp){
    observed_at:new Date(latest.time).toISOString(),age_hours:Number(((timestamp-latest.time)/3600000).toFixed(1)),
    change_24h_pct:pct(latest,p24),comparison_24h_at:p24?new Date(p24.time).toISOString():null,
    change_7d_pct:pct(latest,p7),comparison_7d_at:p7?new Date(p7.time).toISOString():null,
-   change_30d_pct:pct(latest,p30),comparison_30d_at:p30?new Date(p30.time).toISOString():null});
+   change_30d_pct:pct(latest,p30),comparison_30d_at:p30?new Date(p30.time).toISOString():null,payload:metric==="top10_holder_concentration_pct"?latest.payload:null,coverage:latest.coverage,methodology:latest.methodology});
  }
  return out.filter(x=>x.factor).sort((a,b)=>(a.factor||"").localeCompare(b.factor||"")||a.metric.localeCompare(b.metric));
 }
@@ -93,6 +94,22 @@ function decide(asset, observations, timestamp){
     action=asset.identity_status==="verified"?"ELIGIBLE FOR PAPER REVIEW":"RESEARCH ONLY · VERIFY IDENTITY";
     reasons.push("Evidence coverage passed the minimum research gate; this is not a return forecast or a live trade instruction.");
   }
+  const top10Holders=metricByName.get("top10_holder_concentration_pct");
+  const top50Balance=metricByName.get("top50_common_holder_balance_change_24h_pct");
+  const exchangeNet=metricByName.get("sampled_exchange_netflow_pct_supply_24h");
+  const largeTransfer=metricByName.get("sampled_large_transfer_volume_pct_supply_24h");
+  if(top10Holders?.change_24h_pct!==null&&top10Holders?.change_24h_pct>=2)
+    driverSignals.push({type:"holder_concentration_rising",severity:"warning",metric:"top10_holder_concentration_pct",change_pct:top10Holders.change_24h_pct,message:"Top-10 holder concentration rose "+top10Holders.change_24h_pct.toFixed(2)+"% versus the prior daily snapshot. This includes exchange, treasury, bridge and locked contracts; inspect identities before interpreting it as whale accumulation."});
+  if(top50Balance&&top50Balance.quality_grade==="medium"&&top50Balance.value>=2)
+    driverSignals.push({type:"large_holders_increasing",severity:"watch",metric:"top50_common_holder_balance_change_24h_pct",change_pct:top50Balance.value,message:"The matched top-50 holder addresses increased their combined balance by "+top50Balance.value.toFixed(2)+"% over the sampled 24h window. This is a holder-balance change, not proof of smart-money buying."});
+  if(top50Balance&&top50Balance.quality_grade==="medium"&&top50Balance.value<=-2)
+    driverSignals.push({type:"large_holders_reducing",severity:"warning",metric:"top50_common_holder_balance_change_24h_pct",change_pct:top50Balance.value,message:"The matched top-50 holder addresses reduced their combined balance by "+Math.abs(top50Balance.value).toFixed(2)+"% over the sampled 24h window. Verify transfer destinations and entity labels."});
+  if(exchangeNet&&exchangeNet.quality_grade==="medium"&&exchangeNet.value>=0.1)
+    driverSignals.push({type:"sampled_exchange_inflow",severity:"warning",metric:"sampled_exchange_netflow_pct_supply_24h",change_pct:exchangeNet.value,message:"Explorer-labelled exchange addresses received a sampled net inflow equal to "+exchangeNet.value.toFixed(3)+"% of total supply. The latest-100 transfer sample is not a complete exchange-flow feed."});
+  if(exchangeNet&&exchangeNet.quality_grade==="medium"&&exchangeNet.value<=-0.1)
+    driverSignals.push({type:"sampled_exchange_outflow",severity:"watch",metric:"sampled_exchange_netflow_pct_supply_24h",change_pct:exchangeNet.value,message:"Explorer-labelled exchange addresses had a sampled net outflow equal to "+Math.abs(exchangeNet.value).toFixed(3)+"% of total supply. This does not prove accumulation; verify label coverage and counterparties."});
+  if(largeTransfer&&largeTransfer.value>=0.5)
+    driverSignals.push({type:"large_transfer_activity",severity:"warning",metric:"sampled_large_transfer_volume_pct_supply_24h",change_pct:largeTransfer.value,message:"The sampled large transfers represent "+largeTransfer.value.toFixed(2)+"% of total supply over the last 24h. Review the disclosed transfer sample; do not infer direction from volume alone."});
   const feeTrend=metricByName.get("protocol_fees_7d_usd");
   const revenueTrend=metricByName.get("protocol_revenue_7d_usd");
   const price24=metricByName.get("spot_change_24h_pct");
@@ -130,7 +147,7 @@ function decide(asset, observations, timestamp){
     asset_id:asset.asset_id,symbol:asset.symbol,name:asset.name,tier:asset.research_tier,
     status,action,confidence:Number((coveragePct/100).toFixed(2)),evidence_coverage_pct:coveragePct,
     factor_weights:FACTOR_WEIGHTS,fresh_factors:freshFactors,stale_factors:staleFactors,
-    evidence_categories:[...groups],factor_evidence:metricEvidence,driver_signals:driverSignals,source_count:sources.size,
+    evidence_categories:[...groups],factor_evidence:metricEvidence,driver_signals:driverSignals,holder_snapshot:top10Holders?.payload||null,source_count:sources.size,
     latest_observation_at:newest?new Date(newest).toISOString():null,
     evidence_age_hours:ageHours===null?null:Number(ageHours.toFixed(1)),reasons,
     score_type:"EVIDENCE_COVERAGE_NOT_RETURN_PROBABILITY",
@@ -174,6 +191,13 @@ module.exports=async function handler(req,res){
     assetsUrl.searchParams.set("select","asset_id,symbol,name,research_tier,identity_status,identity_gate,enabled");
     assetsUrl.searchParams.set("enabled","eq.true");
     assetsUrl.searchParams.set("order","research_tier.asc,symbol.asc");
+    const holderUrl=new URL(base+"/rest/v1/atlas_observations");
+    holderUrl.searchParams.set("select","asset_id,source,metric,observed_at,value,unit,quality_grade,stale_after_seconds,payload,coverage,methodology");
+    holderUrl.searchParams.set("source","eq.Blockscout");
+    holderUrl.searchParams.set("metric","in.(top10_holder_concentration_pct,top50_holder_concentration_pct,top50_contract_holder_concentration_pct,top50_eoa_holder_concentration_pct,holder_count,top50_common_holder_balance_change_24h_pct,sampled_large_transfer_count_24h,sampled_large_transfer_volume_pct_supply_24h,sampled_exchange_netflow_pct_supply_24h,sampled_exchange_inflow_pct_supply_24h,sampled_exchange_outflow_pct_supply_24h)");
+    holderUrl.searchParams.set("observed_at","gte."+new Date(now()-8*86400000).toISOString());
+    holderUrl.searchParams.set("order","observed_at.desc");
+    holderUrl.searchParams.set("limit","500");
     const newsUrl=new URL(base+"/rest/v1/atlas_news_events");
     newsUrl.searchParams.set("select","asset_id,source,title,url,published_at,category,sentiment,relevance_score,evidence");
     newsUrl.searchParams.set("published_at","gte."+new Date(now()-7*86400000).toISOString());
@@ -206,22 +230,23 @@ module.exports=async function handler(req,res){
     obsUrl.searchParams.set("order","observed_at.desc");
     obsUrl.searchParams.set("limit","2000");
     // Bounded batched reads; slow-factor history is isolated from high-frequency market observations.
-    const [ar,or,fr,vr,dr,nr,tr]=await Promise.all([
+    const [ar,or,fr,vr,dr,hr,nr,tr]=await Promise.all([
       fetch(assetsUrl,{headers,signal:timeout()}),
       fetch(obsUrl,{headers,signal:timeout()}),
       fetch(fundUrl,{headers,signal:timeout()}),
       fetch(volumeUrl,{headers,signal:timeout()}),
       fetch(derivativesUrl,{headers,signal:timeout()}),
+      fetch(holderUrl,{headers,signal:timeout()}),
       fetch(newsUrl,{headers,signal:timeout()}),
       fetch("https://api.crypto.com/exchange/v1/public/get-tickers",{headers:{Accept:"application/json"},signal:timeout()}).catch(()=>null)
     ]);
-    if(ar.status===429||or.status===429||fr.status===429||vr.status===429||dr.status===429||nr.status===429){
-      const retry=ar.status===429?ar.headers.get("retry-after"):or.status===429?or.headers.get("retry-after"):fr.status===429?fr.headers.get("retry-after"):vr.status===429?vr.headers.get("retry-after"):dr.status===429?dr.headers.get("retry-after"):nr.headers.get("retry-after");
+    if(ar.status===429||or.status===429||fr.status===429||vr.status===429||dr.status===429||hr.status===429||nr.status===429){
+      const retry=ar.status===429?ar.headers.get("retry-after"):or.status===429?or.headers.get("retry-after"):fr.status===429?fr.headers.get("retry-after"):vr.status===429?vr.headers.get("retry-after"):dr.status===429?dr.headers.get("retry-after"):hr.status===429?hr.headers.get("retry-after"):nr.headers.get("retry-after");
       if(retry)res.setHeader("Retry-After",retry);
       return send(res,429,{error:"Database rate limit reached; wait before retrying.",decisions:[]});
     }
-    if(!ar.ok||!or.ok||!fr.ok||!vr.ok||!dr.ok||!nr.ok) return send(res,502,{error:"Research read failed",upstream_statuses:[ar.status,or.status,fr.status,vr.status,dr.status,nr.status],decisions:[]});
-    const [assets,observations,fundamentals,volumeHistory,derivativesHistory,news]=await Promise.all([ar.json(),or.json(),fr.json(),vr.json(),dr.json(),nr.json()]);
+    if(!ar.ok||!or.ok||!fr.ok||!vr.ok||!dr.ok||!hr.ok||!nr.ok) return send(res,502,{error:"Research read failed",upstream_statuses:[ar.status,or.status,fr.status,vr.status,dr.status,hr.status,nr.status],decisions:[]});
+    const [assets,observations,fundamentals,volumeHistory,derivativesHistory,holderHistory,news]=await Promise.all([ar.json(),or.json(),fr.json(),vr.json(),dr.json(),hr.json(),nr.json()]);
     let liveMarket;
     if(!tr||!tr.ok) liveMarket={observations:[],unavailable:assets.map(a=>a.symbol),source:"Crypto.com",error:"Public ticker feed unavailable"};
     else {
@@ -255,7 +280,7 @@ module.exports=async function handler(req,res){
       else if(relative>=3)d.driver_signals.push({type:"btc_relative_strength",severity:"watch",metric:"spot_change_24h_pct",change_pct:relative,message:"Outperformed BTC by "+relative.toFixed(2)+" percentage points over 24h. Check whether spot volume and protocol fundamentals confirm the relative strength."});
     }
     const counts=decisions.reduce((a,d)=>(a[d.status]=(a[d.status]||0)+1,a),{});
-    return send(res,200,{configured:true,generated_at:new Date(ts).toISOString(),mode:"LIVE_PUBLIC_DATA_PAPER_ONLY",asset_count:assets.length,observation_count:mergedObservations.size,fundamental_observation_count:fundamentals.length,volume_observation_count:volumeHistory.length,derivative_observation_count:derivativesHistory.length,news_count:news.length,live_market_observation_count:liveMarket.observations.length,live_market_assets_count:assets.length-liveMarket.unavailable.length,market_provider:liveMarket,counts,decisions,
+    return send(res,200,{configured:true,generated_at:new Date(ts).toISOString(),mode:"LIVE_PUBLIC_DATA_PAPER_ONLY",asset_count:assets.length,observation_count:mergedObservations.size,fundamental_observation_count:fundamentals.length,volume_observation_count:volumeHistory.length,derivative_observation_count:derivativesHistory.length,holder_observation_count:holderHistory.length,news_count:news.length,live_market_observation_count:liveMarket.observations.length,live_market_assets_count:assets.length-liveMarket.unavailable.length,market_provider:liveMarket,counts,decisions,
       governance:{live_execution_enabled:false,signing_enabled:false,order_submission_enabled:false,reason:"Live execution is disabled. This terminal produces research decisions only."}});
   }catch(e){return send(res,502,{error:"Decision pipeline unavailable",detail:String(e.message||e),decisions:[]});}
 };
