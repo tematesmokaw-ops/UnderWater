@@ -12,17 +12,17 @@
 
 The Supabase Edge Function `atlas-agent-loop` is invoked by pg_cron every five minutes. The pg_net request timeout is 30 seconds. The loop is read-only and writes observations, briefs, news leads and run telemetry to Supabase.
 
-Each successful run currently:
-- assesses 27 registered assets;
-- stores spot market observations from Crypto.com public market data;
-- generates one deterministic decision brief per registered asset;
+Each successful five-minute pass currently:
+- assesses 27 registered assets using fresh public quotes;
+- persists spot price and spread observations hourly, and spot 24h return/volume once per day per asset to control storage growth;
+- persists deterministic decision briefs hourly while continuing to evaluate them every five minutes;
 - ingests CoinDesk and Decrypt RSS headlines using keyword matching. Headlines are leads only and are never treated as proof of causation.
 
 The news feeds are fetched concurrently to reduce timeout risk. Partial source failures are logged in `atlas_agent_runs`; a successful market-data write does not imply every news provider succeeded.
 
 ## Fundamentals and derivatives collectors
 
-These are separate six-hour collectors inside the five-minute loop. A freshness gate prevents repeated upstream requests between collection windows.
+These are separate twelve-hour collectors inside the five-minute loop. A versioned freshness gate prevents repeated upstream requests between collection windows.
 
 ### DeFiLlama project economics
 
