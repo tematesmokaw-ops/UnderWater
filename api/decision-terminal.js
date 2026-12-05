@@ -112,12 +112,21 @@ function decide(asset, observations, timestamp){
     driverSignals.push({type:"large_transfer_activity",severity:"warning",metric:"sampled_large_transfer_volume_pct_supply_24h",change_pct:largeTransfer.value,message:"The sampled large transfers represent "+largeTransfer.value.toFixed(2)+"% of total supply over the last 24h. Review the disclosed transfer sample; do not infer direction from volume alone."});
   const feeTrend=metricByName.get("protocol_fees_7d_usd");
   const revenueTrend=metricByName.get("protocol_revenue_7d_usd");
+  const holdersRevenueTrend=metricByName.get("protocol_holders_revenue_7d_usd");
+  const fee30=metricByName.get("protocol_fees_30d_usd");
+  const revenue30=metricByName.get("protocol_revenue_30d_usd");
+  const holdersRevenue30=metricByName.get("protocol_holders_revenue_30d_usd");
   const price24=metricByName.get("spot_change_24h_pct");
   const tvlTrend=metricByName.get("protocol_tvl_usd");
   const funding8=metricByName.get("funding_rate_8h_normalized_pct");
   const spotVolume=metricByName.get("spot_volume_24h_usd");
   const derivativesVolume=metricByName.get("perpetual_quote_volume_24h_usd");
   const oiTrend=metricByName.get("open_interest_usd");
+  const feesWithoutCapture7=!!(feeTrend&&feeTrend.value>0&&revenueTrend&&holdersRevenueTrend&&revenueTrend.value===0&&holdersRevenueTrend.value===0);
+  const feesWithoutCapture30=!!(fee30&&fee30.value>0&&revenue30&&holdersRevenue30&&revenue30.value===0&&holdersRevenue30.value===0);
+  if(feesWithoutCapture7&&feesWithoutCapture30){
+    driverSignals.push({type:"fees_without_reported_holder_capture",severity:"warning",metric:"protocol_holders_revenue_7d_usd",message:"DeFiLlama reports "+formatUsd(feeTrend.value)+" in 7d gross protocol fees and "+formatUsd(fee30.value)+" over 30d, but reports $0 protocol revenue and $0 holders revenue in both windows. Gross fees indicate product activity, not token-holder cash flow; verify the protocol methodology and token rights before treating fees as a token catalyst."});
+  }
   if(funding8&&funding8.value>=0.05){
     driverSignals.push({type:"elevated_positive_funding",severity:"warning",metric:"funding_rate_8h_normalized_pct",message:"8h-normalized funding is elevated at "+funding8.value.toFixed(3)+"%. Long positions are paying shorts; long-side positioning may be crowded. This is a leverage-risk clue, not a price forecast."});
   }
@@ -278,6 +287,10 @@ module.exports=async function handler(req,res){
       d.relative_to_btc_24h_pct=Number(relative.toFixed(2));
       if(relative<=-3)d.driver_signals.push({type:"btc_relative_underperformance",severity:"warning",metric:"spot_change_24h_pct",change_pct:relative,message:"Underperformed BTC by "+Math.abs(relative).toFixed(2)+" percentage points over 24h. This is relative weakness; check liquidity, catalysts and fundamentals before interpreting it."});
       else if(relative>=3)d.driver_signals.push({type:"btc_relative_strength",severity:"watch",metric:"spot_change_24h_pct",change_pct:relative,message:"Outperformed BTC by "+relative.toFixed(2)+" percentage points over 24h. Check whether spot volume and protocol fundamentals confirm the relative strength."});
+      else if(btcReturn<=-3&&Number(own.value)<0){
+        d.driver_signals.push({type:"market_beta_alignment",severity:"watch",metric:"spot_change_24h_pct",change_pct:relative,message:"Token fell "+Number(own.value).toFixed(2)+"% while BTC fell "+btcReturn.toFixed(2)+"%; the gap is "+relative.toFixed(2)+" percentage points. The move is broadly market-aligned on this snapshot, so current data does not show material token-specific underperformance. Broad crypto risk appetite is a plausible contributor, not a proven cause."});
+        d.reasons.push("The 24h decline broadly tracked BTC (within 3 percentage points); available data points more to market beta than isolated token weakness.");
+      }
     }
     const counts=decisions.reduce((a,d)=>(a[d.status]=(a[d.status]||0)+1,a),{});
     return send(res,200,{configured:true,generated_at:new Date(ts).toISOString(),mode:"LIVE_PUBLIC_DATA_PAPER_ONLY",asset_count:assets.length,observation_count:mergedObservations.size,fundamental_observation_count:fundamentals.length,volume_observation_count:volumeHistory.length,derivative_observation_count:derivativesHistory.length,holder_observation_count:holderHistory.length,news_count:news.length,live_market_observation_count:liveMarket.observations.length,live_market_assets_count:assets.length-liveMarket.unavailable.length,market_provider:liveMarket,counts,decisions,
