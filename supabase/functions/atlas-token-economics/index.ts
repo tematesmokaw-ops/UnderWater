@@ -307,14 +307,29 @@ Deno.serve(async (req: Request) => {
           const post = (tx.meta.postTokenBalances || []).find((x: any) => x.accountIndex === accountIndex && x.mint === mint);
           const preAmount = BigInt(pre?.uiTokenAmount?.amount || "0"), postAmount = BigInt(post?.uiTokenAmount?.amount || "0"), delta = postAmount - preAmount;
           if (delta === 0n) continue;
-          addEvent({ asset_id: "render", mechanism_id: "render-bme-buy-burn", chain: "Solana", event_type: "transfer",
+          const outer = tx.transaction?.message?.instructions || [];
+          const inner = (tx.meta.innerInstructions || []).flatMap((x: any) => x.instructions || []);
+          const burnIx = [...outer, ...inner].find((ix: any) => {
+            const parsed = ix.parsed, info = parsed?.info || {};
+            return delta < 0n && /burn/i.test(String(parsed?.type || "")) &&
+              info.account === account && info.mint === mint;
+          });
+          const burnRaw = burnIx?.parsed?.info?.amount || burnIx?.parsed?.info?.tokenAmount?.amount;
+          const isVerifiedBurn = Boolean(burnIx);
+          const eventAmount = isVerifiedBurn && burnRaw ? BigInt(burnRaw) : (delta < 0n ? -delta : delta);
+          addEvent({ asset_id: "render", mechanism_id: "render-bme-buy-burn", chain: "Solana", event_type: isVerifiedBurn ? "burn" : "transfer",
             tx_hash: sig.signature, event_index: 0, block_height: Number(sig.slot),
             observed_at: tx.blockTime ? new Date(Number(tx.blockTime) * 1000).toISOString() : now,
-            amount: formatUnitsExact(delta < 0n ? -delta : delta, 8), unit: "RENDER",
-            source: "Solana JSON-RPC · Foundation-linked burn multi-sig ATA", source_url: "https://api.mainnet-beta.solana.com", evidence_grade: "medium",
-            methodology: "Net RENDER token-balance change for the Foundation-linked multi-sig ATA. Positive values are inflows and negative values are outflows. This is account-flow evidence, not proof that the tokens were permanently burned or that every Render burn pipeline is covered.",
-            coverage: { network: "Solana", token_mint: mint, token_account: account, direction: delta > 0n ? "inflow" : "outflow", interpretation: "account_movement_not_verified_burn" },
-            payload: { pre_amount_raw: preAmount.toString(), post_amount_raw: postAmount.toString(), delta_raw: delta.toString() } });
+            amount: formatUnitsExact(eventAmount, 8), unit: "RENDER",
+            source: "Solana JSON-RPC · Foundation-linked burn multi-sig ATA", source_url: "https://api.mainnet-beta.solana.com",
+            evidence_grade: isVerifiedBurn ? "high" : "medium",
+            methodology: isVerifiedBurn
+              ? "Parsed SPL Token Burn/BurnChecked instruction for the official Foundation-linked burn ATA and RENDER mint. This proves supply reduction for this transaction, but does not establish that every Render burn pipeline or dispersed burn is covered."
+              : "Net RENDER token-balance change for the Foundation-linked multi-sig ATA. Positive values are inflows and negative values are outflows. This is account-flow evidence, not proof that the tokens were permanently burned.",
+            coverage: { network: "Solana", token_mint: mint, token_account: account, direction: delta > 0n ? "inflow" : "outflow",
+              interpretation: isVerifiedBurn ? "verified_spl_burn_instruction" : "account_movement_not_verified_burn" },
+            payload: { pre_amount_raw: preAmount.toString(), post_amount_raw: postAmount.toString(), delta_raw: delta.toString(),
+              burn_instruction_type: burnIx?.parsed?.type || null, burn_instruction_info: burnIx?.parsed?.info || null } });
         }
         let nextCursor = state?.cursor_value || null, backfillComplete = complete;
         if (!complete && (signatures || []).length) nextCursor = signatures[signatures.length - 1].signature;
