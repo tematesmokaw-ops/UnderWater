@@ -277,7 +277,7 @@ Deno.serve(async (req: Request) => {
     // VVV burn event history: verified ERC-20 Transfer events sent to the zero address.
     if (verified.has("vvv")) {
       try {
-        const token = "0xacfe6019ed1a7dc6f7b508c02d1b04ec88cc21bf", baseUrl = "https://rpc.nodeflare.app/base/public";
+        const token = "0xacfe6019ed1a7dc6f7b508c02d1b04ec88cc21bf", staking = "0x321b7ff75154472b18edb199033ff4d116f340ff", baseUrl = "https://rpc.nodeflare.app/base/public";
         const transferTopic = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
         const zeroTopic = "0x0000000000000000000000000000000000000000000000000000000000000000";
         const emissionTopic = "0xffcc630bf88a67ba7c8b27440787c31777ae923aee1e9bbd0127feea56da2cd0";
