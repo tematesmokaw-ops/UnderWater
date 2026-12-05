@@ -47,7 +47,7 @@ const fetchBlockTimes = async (blockNumbers: string[], urls: string[]) => {
   const blockTimes = new Map<string, string>();
   const unique = [...new Set(blockNumbers.map(x => String(x).toLowerCase()))];
   const chunks: string[][] = [];
-  for (let i = 0; i < unique.length; i += 100) chunks.push(unique.slice(i, i + 100));
+  for (let i = 0; i < unique.length; i += 250) chunks.push(unique.slice(i, i + 250));
   for (let i = 0; i < chunks.length; i += 4) {
     const results = await Promise.all(chunks.slice(i, i + 4).map(async chunk => {
       const requests = chunk.map((hex, index) => ({ jsonrpc: "2.0", id: index + 1, method: "eth_getBlockByNumber", params: [hex, false] }));
