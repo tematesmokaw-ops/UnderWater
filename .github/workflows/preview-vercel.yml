@@ -115,8 +115,12 @@ jobs:
             await page.waitForFunction(()=>document.querySelector('#status')?.textContent.includes('Decision data loaded'));
             const home=await page.goto('http://127.0.0.1:4173/',{waitUntil:'domcontentloaded'});
             if(!home?.ok())throw new Error('Main console fixture did not load');
+            await page.waitForTimeout(100);
+            if(errors.length)throw new Error('Main console runtime errors before interaction: '+errors.join(' | '));
+            const tabHandler=await page.locator('button.tab[data-tab="technology"]').evaluate(el=>typeof el.onclick);
+            if(tabHandler!=='function')throw new Error('Main console tab click handler was not attached; onclick='+tabHandler);
             await page.locator('button.tab[data-tab="technology"]').click();
-            await page.waitForFunction(()=>!document.querySelector('#technology')?.classList.contains('hide'));
+            await page.waitForFunction(()=>!document.querySelector('#technology')?.classList.contains('hide'),null,{timeout:5000}).catch(async()=>{const cls=await page.locator('#technology').getAttribute('class');throw new Error('Main console tab did not switch; class='+cls+'; runtime errors='+errors.join(' | '));});
             if(!document.querySelector('#overview')?.classList.contains('hide'))throw new Error('Main console tab did not switch away from overview');
             const lookup=await page.goto('http://127.0.0.1:4173/lookup.html',{waitUntil:'domcontentloaded'});
             if(!lookup?.ok())throw new Error('Quick Lookup fixture did not load');
