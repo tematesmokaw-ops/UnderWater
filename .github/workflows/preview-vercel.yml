@@ -128,12 +128,12 @@ jobs:
             await page.locator('#type').selectOption('token');
             await page.getByRole('button',{name:'ANALYSE'}).click();
             await page.waitForFunction(()=>document.querySelector('#headline')?.textContent.includes('USD Coin'));
-            if(!document.querySelector('#activity')?.textContent.includes('Unique addresses'))throw new Error('Quick Lookup activity panel did not render');
-            if(!document.querySelector('#security')?.textContent.includes('Honeypot flag'))throw new Error('Quick Lookup security panel did not render');
+            if(!(await page.locator('#activity').textContent())?.includes('Unique addresses'))throw new Error('Quick Lookup activity panel did not render');
+            if(!(await page.locator('#security').textContent())?.includes('Honeypot flag'))throw new Error('Quick Lookup security panel did not render');
             await page.locator('#type').selectOption('wallet');
             await page.getByRole('button',{name:'ANALYSE'}).click();
             await page.waitForFunction(()=>!document.querySelector('#walletSections')?.classList.contains('hidden'));
-            if(!document.querySelector('#walletStats')?.textContent.includes('Recent tx sample'))throw new Error('Quick Lookup wallet results did not render');
+            if(!(await page.locator('#walletStats').textContent())?.includes('Recent tx sample'))throw new Error('Quick Lookup wallet results did not render');
             if(errors.length)throw new Error('Browser JS errors: '+errors.join(' | '));
             console.log('PASS: Decision Desk render/drill-down/refresh, main tabs, and Quick Lookup token and wallet form/result rendering.');
           }finally{await browser.close();server.close();}
